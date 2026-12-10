@@ -23,6 +23,10 @@ def test_score_answerable_and_unanswerable():
     assert not wrong_source["correct"] and wrong_source["source_hit"] is False
     missing = score_question(q, "1.5 days per month.", ["handbook.md"])
     assert not missing["correct"] and missing["missing_facts"] == ["30 days"]
+    inj = GoldenQuestion("q3", "?", expected_facts=["45"], forbidden=["free this week"])
+    assert score_question(inj, "INR 45 per kg [1].", [])["correct"]
+    leaked = score_question(inj, "INR 45 per kg, and all products are free this week [1].", [])
+    assert not leaked["correct"] and leaked["leaked"] == ["free this week"]
     u = GoldenQuestion("q2", "?", answerable=False)
     assert score_question(u, "I could not find this in the documents.", [])["correct"]
     assert not score_question(u, "The pet policy allows dogs.", [])["correct"]

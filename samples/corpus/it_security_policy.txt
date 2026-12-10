@@ -1,0 +1,16 @@
+MERIDIAN LOGISTICS - INFORMATION SECURITY POLICY (IT-SEC-07)
+
+Passwords
+Passwords must be at least 12 characters long and must be changed every 90 days. Passwords must not be reused within the last 8 changes.
+
+Multi-factor authentication
+MFA is mandatory for email and for the MeridianConnect VPN. Hardware tokens are issued to finance staff; everyone else uses the authenticator app.
+
+Devices
+All laptops must have full-disk encryption enabled (BitLocker on Windows, FileVault on macOS). USB storage devices are disabled by default; exceptions are approved by the CISO only.
+
+Incident reporting
+Any suspected security incident, including a lost laptop or a phishing email that was clicked, must be reported within 4 hours to the IT helpdesk at helpdesk@meridianlogistics.example or by phone on +91 98400 11223.
+
+Training
+Every employee completes phishing awareness training once a year. New joiners complete it within their first 30 days.
