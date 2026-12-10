@@ -17,6 +17,8 @@ export function DocViewer({ target, onClose }: { target: ViewerTarget; onClose: 
   const [mode, setMode] = useState<'passages' | 'original'>(target.original ? 'original' : 'passages')
   const [chunks, setChunks] = useState<Chunk[]>([])
   const [text, setText] = useState<string | null>(null)
+  const [stored, setStored] = useState<boolean | null>(null)
+  const [pageImages, setPageImages] = useState<boolean>(true) // server-rendered PNGs; falls back to the browser's PDF viewer
   const kind = fileKind(target.doc.filename)
   const fileUrl = `/api/documents/${target.doc.id}/file`
   const terms = keyTerms(target.sentence ?? '')
@@ -24,12 +26,15 @@ export function DocViewer({ target, onClose }: { target: ViewerTarget; onClose: 
   useEffect(() => {
     setMode(target.original ? 'original' : 'passages')
     api.chunks(target.doc.id).then(setChunks).catch(() => setChunks([]))
-    if (kind === 'txt' || kind === 'md') fetch(fileUrl).then((r) => r.text()).then(setText).catch(() => setText(null))
+    fetch(fileUrl, { method: 'HEAD' }).then((r) => setStored(r.ok)).catch(() => setStored(false))
+    if (kind === 'pdf') fetch(`/api/documents/${target.doc.id}/pages/1.png`, { method: 'HEAD' }).then((r) => setPageImages(r.ok)).catch(() => setPageImages(false))
+    if (kind === 'txt' || kind === 'md') fetch(fileUrl).then((r) => (r.ok ? r.text() : null)).then(setText).catch(() => setText(null))
   }, [target.doc.id, target.chunkId, target.original])
 
   useEffect(() => {
     if (mode === 'passages' && target.chunkId) setTimeout(() => document.getElementById(`view-${target.chunkId}`)?.scrollIntoView({ block: 'center' }), 50)
-  }, [mode, chunks, target.chunkId])
+    if (mode === 'original' && target.page) setTimeout(() => document.getElementById(`page-${target.page}`)?.scrollIntoView({ block: 'start' }), 150)
+  }, [mode, chunks, target.chunkId, target.page])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
@@ -70,6 +75,17 @@ export function DocViewer({ target, onClose }: { target: ViewerTarget; onClose: 
                 </div>
               )
             })}
+          </div>
+        ) : stored === false ? (
+          <div className="empty"><div>The original file was not kept for this document (it was indexed from the command line before copies were stored). The passages tab holds the full extracted text.</div></div>
+        ) : kind === 'pdf' && pageImages && target.doc.pages ? (
+          <div className="scroll" style={{ background: 'var(--bg-2)', borderRadius: 10, padding: 10 }}>
+            {Array.from({ length: target.doc.pages }, (_, i) => i + 1).map((n) => (
+              <div key={n} id={`page-${n}`} style={{ marginBottom: 10, outline: n === target.page ? '2px solid var(--accent)' : 'none', borderRadius: 6 }}>
+                <img src={`/api/documents/${target.doc.id}/pages/${n}.png`} alt={`page ${n}`} loading={n <= 2 ? 'eager' : 'lazy'} style={{ width: '100%', display: 'block', borderRadius: 6, background: '#fff' }} />
+                <div className="small muted" style={{ textAlign: 'center', padding: 4 }}>page {n}{n === target.page ? ' · cited' : ''}</div>
+              </div>
+            ))}
           </div>
         ) : kind === 'pdf' ? (
           <iframe title="original" src={`${fileUrl}#page=${target.page ?? 1}`} style={{ flex: 1, border: 0, borderRadius: 10, background: '#fff' }} />

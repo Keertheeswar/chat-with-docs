@@ -10,7 +10,8 @@ export function sentenceFor(answer: string, n: number): string {
   const marker = `[${n}]`
   const at = answer.indexOf(marker)
   if (at === -1) return ''
-  const before = answer.slice(0, at)
+  // "…of 30 days. [1]": the full stop right before the chip ends the cited sentence, it does not start a new one
+  const before = answer.slice(0, at).replace(/[\s.;:,]+$/, '')
   const start = Math.max(before.lastIndexOf('. '), before.lastIndexOf('\n'), before.lastIndexOf('; '), before.lastIndexOf('] '))
   return before.slice(start + 1).replace(/\[\d+\]/g, '').trim()
 }

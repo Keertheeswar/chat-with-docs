@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -43,6 +44,10 @@ def cmd_ingest(args, settings: Settings) -> int:
         path = Path(file)
         result = ctx.ingestor.ingest(coll["id"], path, filename=path.name, content_type="application/octet-stream", options=options)
         ctx.retriever.invalidate(coll["id"])
+        # keep a copy where the API looks for it, so "Open original" works for documents ingested from the CLI too
+        stored = settings.uploads_path / coll["id"] / f"{result.document_id}{path.suffix.lower()}"
+        stored.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, stored)
         print(f"{path.name}: {result.chunk_count} chunks, pii={result.pii_counts}, ocr_pages={result.ocr_pages}, {result.seconds}s")
     return 0
 

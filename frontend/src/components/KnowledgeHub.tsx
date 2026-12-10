@@ -110,9 +110,9 @@ export function KnowledgeHub(p: Props) {
         )}
 
         <table className="table" style={{ marginTop: 10 }}>
-          <thead><tr><th>File name</th><th>Status</th><th>Metadata</th><th className="num">Chunks</th><th className="num">Size</th></tr></thead>
+          <thead><tr><th>File name</th><th>Status</th><th>Metadata</th><th className="num">Chunks</th></tr></thead>
           <tbody>
-            {docs.length === 0 && <tr><td colSpan={5} className="muted small">No documents here yet.</td></tr>}
+            {docs.length === 0 && <tr><td colSpan={4} className="muted small">No documents here yet.</td></tr>}
             {docs.map((d) => (
               <tr key={d.id} className="click" onClick={() => p.onOpenDocument(d.id)}>
                 <td>
@@ -120,7 +120,7 @@ export function KnowledgeHub(p: Props) {
                     <span className={`file-ico ${fileKind(d.filename)}`}>{fileKind(d.filename).toUpperCase().slice(0, 4)}</span>
                     <span className="grow">
                       <div className="ellipsis" style={{ fontWeight: 500, maxWidth: 260 }}>{d.title || d.filename}</div>
-                      <div className="small muted ellipsis" style={{ maxWidth: 260 }}>{d.filename} · {d.strategy} · {when(d.created_at)}{d.ocr_pages.length ? ' · OCR' : ''}{Object.keys(d.pii_counts).length ? ' · PII masked' : ''}{d.flagged_chunks ? ' · ⚠ instructions' : ''}</div>
+                      <div className="small muted ellipsis" style={{ maxWidth: 260 }}>{d.filename} · {bytes(d.size_bytes)} · {d.strategy} · {when(d.created_at)}{d.ocr_pages.length ? ' · OCR' : ''}{Object.keys(d.pii_counts).length ? ' · PII masked' : ''}{d.flagged_chunks ? ' · ⚠ instructions' : ''}</div>
                     </span>
                   </span>
                 </td>

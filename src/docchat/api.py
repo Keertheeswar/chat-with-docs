@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import shutil
+import threading
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -39,6 +40,7 @@ from .retrieval import MODES, RetrievalSettings, Retriever
 from .store import ChromaStore, VectorStore
 
 log = logging.getLogger(__name__)
+_PDFIUM_LOCK = threading.Lock()
 GOLDEN_DIR = Path(__file__).resolve().parents[2] / "eval"
 
 
@@ -347,7 +349,7 @@ def create_app(ctx: AppContext, frontend_dist: Path | None = None) -> FastAPI:
         documents = with_folder_metadata(ctx.db.list_documents(collection_id), ctx.db.list_folders(collection_id))
         return metadata_facets(documents, ctx.db.chunk_scope_rows(collection_id))
 
-    @app.get("/api/documents/{document_id}/file")
+    @app.api_route("/api/documents/{document_id}/file", methods=["GET", "HEAD"])  # HEAD lets the UI check that the original was kept
     def document_file(document_id: str, ctx: AppContext = Depends(get_ctx)):
         doc = ctx.db.get_document(document_id)
         if doc is None:
@@ -356,6 +358,34 @@ def create_app(ctx: AppContext, frontend_dist: Path | None = None) -> FastAPI:
         if not path.exists():
             raise HTTPException(404, "file not stored")
         return FileResponse(path, filename=doc["filename"], media_type=doc["content_type"])
+
+    @app.api_route("/api/documents/{document_id}/pages/{page}.png", methods=["GET", "HEAD"])
+    def document_page_image(document_id: str, page: int, ctx: AppContext = Depends(get_ctx)):
+        """One PDF page rendered to PNG, so the viewer can show the original in any browser (headless ones have no PDF plugin).
+
+        Uses pypdfium2 from the optional OCR extra; without it the UI falls back to the browser's own PDF viewer.
+        """
+        doc = ctx.db.get_document(document_id)
+        if doc is None:
+            raise HTTPException(404, "document not found")
+        path = ctx.settings.uploads_path / doc["collection_id"] / f"{document_id}{Path(doc['filename']).suffix.lower()}"
+        if path.suffix != ".pdf" or not path.exists():
+            raise HTTPException(404, "no PDF stored for this document")
+        try:
+            import pypdfium2 as pdfium
+        except ImportError as exc:
+            raise HTTPException(501, "page rendering needs the [ocr] extra (pypdfium2)") from exc
+        import io
+
+        with _PDFIUM_LOCK:  # pdfium is not thread-safe: two pages rendered at once aborted the process
+            pdf = pdfium.PdfDocument(str(path))
+            if not 1 <= page <= len(pdf):
+                raise HTTPException(404, f"page {page} is outside 1..{len(pdf)}")
+            image = pdf[page - 1].render(scale=1.6).to_pil()
+            pdf.close()
+        buf = io.BytesIO()
+        image.save(buf, format="PNG")
+        return Response(buf.getvalue(), media_type="image/png", headers={"cache-control": "private, max-age=3600"})
 
     @app.patch("/api/documents/{document_id}")
     def update_document(document_id: str, body: DocumentPatch, ctx: AppContext = Depends(get_ctx)):
