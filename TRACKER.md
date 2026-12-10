@@ -13,9 +13,9 @@ Repository: https://github.com/Keertheeswar/chat-with-docs
 | 6 | Live ingest + first evaluation with qwen2.5:7b (hybrid, top-k 5) | DONE: 22/24, 100% refusal accuracy, 0 leaks, 31 min | `eval/results/qwen2.5-7b_hybrid_top5_recursive/` |
 | 7 | React UI: three panes, upload dialog with strategy + metadata, chunk viewer, settings with "why", sources + trace, chat history with ids, feedback, eval view | DONE; typechecked and built in a scratch copy with a sibling project's node_modules (npm registry unreachable here); screenshots taken against the real server | `docs/screenshots/` |
 | 8 | Dockerfile, compose with Ollama, CI workflow | WRITTEN; Docker not installed here, so untested locally | `.github/workflows/ci.yml` |
-| 9 | Evaluation comparison: retrieval-only matrix 4 strategies × 3 modes; full re-run with the tightened prompt | matrix DONE; re-run RUNNING | `eval/results/retrieval_matrix.md` |
-| 10 | README (setup, architecture, decisions, production path, AI usage, what next), screenshots | DRAFTED with results; opinion sections marked TODO for the user's own words | `README.md` |
-| 11 | Engineering log of defects found | 16 entries | `docs/ENGINEERING_LOG.md` |
+| 9 | Evaluation comparison: retrieval-only matrix 4 strategies × 3 modes; full re-run with the tightened prompt | DONE: matrix; re-run 22/24 again (prompt change did not move the two misses) | `eval/results/` |
+| 10 | README (setup, architecture, decisions, production path, AI usage, what next), screenshots | DONE with both runs; opinion sections marked TODO for the user's own words | `README.md` |
+| 11 | Engineering log of defects found | 17 entries | `docs/ENGINEERING_LOG.md` |
 
 ## Open items for the user
 - `cd frontend && npm install` needs a reachable npm registry; the configured one (`ruby.intellectdesign.com`) does not resolve from here.

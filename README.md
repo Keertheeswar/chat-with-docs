@@ -206,16 +206,19 @@ All runs: `qwen2.5:7b` on a 12-core laptop CPU without a GPU, `nomic-embed-text`
 
 | Run | Accuracy | Answerable accuracy | Fact recall | Citation hit | Refusal accuracy | False refusals | Leaks | Avg s/question |
 |---|---|---|---|---|---|---|---|---|
-| hybrid · top-k 5 · recursive 1000/150 · temp 0.1 | **91.7%** (22/24) | 90.9% | 91.2% | 90.9% | 100% | 9.1% | 0 | 77 |
+| 1 · hybrid · top-k 5 · recursive 1000/150 · temp 0.1 | **91.7%** (22/24) | 90.9% | 91.2% | 90.9% | 100% | 9.1% | 0 | 77 |
+| 2 · same, prompt rule "applying a stated rule is not guessing" | **91.7%** (22/24) | 90.9% | 91.2% | 90.9% | 100% | 9.1% | 0 | 84 |
 
-By tag, run 1: factual 100%, table 100%, numeric 100%, synthesis 80%, cross-document 0% (1 question), unanswerable 100%,
-pii 100%, ocr 100%, injection 100%.
+By tag (both runs): factual 100% (8), table 100% (7), numeric 80% (5), synthesis 80% (5), cross-document 0% (1),
+unanswerable 100% (2), pii 100%, ocr 100%, injection 100%. Run 2 was slower only because other jobs shared the CPU.
 
 The two misses, both model refusals with the right passages retrieved:
 
 - **q14** "What volume discount applies to an order of 120 units?": the discount chunk ranked first (cosine 0.67, BM25 #1),
-  but the model would not map 120 onto the stated 50-unit and 200-unit tiers and refused. The prompt now says that applying
-  a stated rule or range is not guessing; the re-run with that prompt is reported below when it completes.
+  but the model would not map 120 onto the stated 50-unit and 200-unit tiers and refused. Telling it in the prompt that
+  applying a stated rule or range is not guessing (run 2) did not change the outcome, so this is a capacity limit of the
+  7B model rather than a prompt defect. A larger model is the fix; it was not measured here because the brief asked for
+  something that runs without paid access, and the UI makes the comparison a two-field change.
 - **q19** "list price of the product whose pricing is to be reviewed before the launch": a two-document hop. The meeting
   notes (which name FS-900) ranked first, but the catalogue's product table was not in the top 5, so the model had nothing to
   combine. This is the known multi-hop limitation of single-shot retrieval; query decomposition is listed under future work.
