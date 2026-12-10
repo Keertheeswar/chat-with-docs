@@ -88,7 +88,7 @@ export function ChatPanel(p: Props) {
         <div className="popover">
           <div className="row" style={{ marginBottom: 4 }}>
             <b className="grow">Query settings</b>
-            <button className="btn small ghost" onClick={() => p.onSettings((s) => ({ ...s, llm: { ...s.llm, temperature: 0, top_p: 0.9, top_k: null, max_tokens: 700 }, retrieval: { ...s.retrieval, mode: 'hybrid', top_k: 5 } }))}>Reset to recommended</button>
+            <button className="btn small ghost" onClick={() => p.onSettings((s) => ({ ...s, llm: { ...s.llm, temperature: 0, top_p: 0.9, top_k: null, max_tokens: 400 }, retrieval: { ...s.retrieval, mode: 'hybrid', top_k: 5 } }))}>Reset to recommended</button>
             <button className="icon-btn" onClick={() => setTuning(false)}>✕</button>
           </div>
           <SettingsPanel settings={p.settings} onChange={p.onSettings} models={p.models} health={p.health} compact />

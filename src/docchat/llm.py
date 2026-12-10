@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Protocol
@@ -20,8 +21,37 @@ from openai import APIConnectionError, APIStatusError, OpenAI
 
 log = logging.getLogger(__name__)
 
-OLLAMA_NUM_CTX = 8192  # enough for the system prompt, 6000 characters of passages, history and a 700-token answer
+OLLAMA_NUM_CTX = 4096  # system prompt + 3,200 characters of passages + trimmed history + a 400-token answer fit with room
 OLLAMA_KEEP_ALIVE = "30m"
+
+
+def physical_cores() -> int | None:
+    """Physical core count from /proc/cpuinfo (Linux), else None.
+
+    Ollama's default thread count was measured at 52 tokens/s of prompt reading on an i5-1235U (2 performance + 8
+    efficiency cores, 12 hardware threads); the same prompt read at 93 tokens/s with 10 threads and generation fell to
+    3 tokens/s with 12, because two threads on one core fight for its vector units. OLLAMA_NUM_THREAD overrides.
+    """
+    override = os.getenv("OLLAMA_NUM_THREAD")
+    if override:
+        return int(override)
+    try:
+        cores: set[tuple[str, str]] = set()
+        physical = core = ""
+        for line in open("/proc/cpuinfo", encoding="utf-8"):
+            key, _, value = line.partition(":")
+            key = key.strip()
+            if key == "physical id":
+                physical = value.strip()
+            elif key == "core id":
+                core = value.strip()
+            elif key == "":
+                if core:
+                    cores.add((physical, core))
+                physical = core = ""
+        return len(cores) or None
+    except OSError:
+        return None
 
 
 def is_ollama(base_url: str) -> bool:
@@ -43,7 +73,7 @@ class LLMSettings:
     temperature: float = 0.1  # low: grounded answers should be stable run to run
     top_p: float = 0.9
     top_k: int | None = None  # token-sampling top-k; Ollama only (the OpenAI API has no such parameter)
-    max_tokens: int = 700
+    max_tokens: int = 400
 
     def public(self) -> dict:
         """Settings safe to persist on a message: no key."""
@@ -61,8 +91,9 @@ class LLMError(RuntimeError):
 
 
 class OpenAICompatibleLLM:
-    def __init__(self, timeout: float = 600.0) -> None:
+    def __init__(self, timeout: float = 600.0, num_thread: int | None = None) -> None:
         self.timeout = timeout
+        self.num_thread = physical_cores() if num_thread is None else num_thread
 
     def _client(self, settings: LLMSettings) -> OpenAI:
         return OpenAI(base_url=settings.base_url, api_key=settings.api_key or "none", timeout=self.timeout, max_retries=1)
@@ -93,13 +124,16 @@ class OpenAICompatibleLLM:
 class OllamaLLM:
     """Streams from Ollama's ``/api/chat`` (newline-delimited JSON) with an explicit context window and keep-alive."""
 
-    def __init__(self, timeout: float = 600.0) -> None:
+    def __init__(self, timeout: float = 600.0, num_thread: int | None = None) -> None:
         self.timeout = timeout
+        self.num_thread = physical_cores() if num_thread is None else num_thread
 
     def _body(self, messages: list[dict[str, str]], settings: LLMSettings, stream: bool) -> dict:
         options = {"temperature": settings.temperature, "top_p": settings.top_p, "num_predict": settings.max_tokens, "num_ctx": OLLAMA_NUM_CTX}
         if settings.top_k is not None:
             options["top_k"] = settings.top_k
+        if self.num_thread:
+            options["num_thread"] = self.num_thread
         return {"model": settings.model, "messages": messages, "stream": stream, "options": options, "keep_alive": OLLAMA_KEEP_ALIVE}
 
     def stream(self, messages: list[dict[str, str]], settings: LLMSettings) -> Iterator[str]:

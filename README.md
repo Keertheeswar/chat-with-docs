@@ -6,7 +6,7 @@ on a free local model (Ollama) with no API key, and switches to any OpenAI-compa
 
 Built for the Newpage Solutions AI FDE assignment, Option 1.
 
-![Knowledge Hub with folders, and the RAG agent chat](docs/screenshots/01_knowledge_hub_folders.png)
+![Home screen: Knowledge Hub and RAG Agents](docs/screenshots/00_home.png)
 
 **What makes it more than a demo**
 
@@ -25,7 +25,7 @@ Requires Python 3.10+ and Node 20+ (for the UI). Tested on Linux; nothing is pla
 
 ```bash
 curl -fsSL https://ollama.com/install.sh | sh        # macOS/Windows: https://ollama.com/download
-ollama pull qwen2.5:7b                                 # 4.7 GB chat model
+ollama pull qwen2.5:3b                                 # 1.9 GB chat model
 ollama pull nomic-embed-text                           # 274 MB embedding model
 ```
 
@@ -109,7 +109,7 @@ docker build -t chat-with-docs . && docker run -p 8000:8000 -e LLM_BASE_URL=http
 ├──────────────── storage and models ──────────────────────────────────────────────────────────────┤
 │ SQLite (documents, chunks = source of truth, conversations, messages, eval runs)                  │
 │ ChromaDB on disk (vectors, cosine) · BM25+ index in memory, rebuilt from SQLite per collection    │
-│ OpenAI SDK ─▶ Ollama /v1 (qwen2.5:7b chat, nomic-embed-text) or any OpenAI-compatible endpoint    │
+│ Ollama /api/chat (qwen2.5:3b chat, nomic-embed-text) or OpenAI SDK ─▶ any OpenAI-compatible endpoint │
 └───────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -152,11 +152,15 @@ chunks fit the context budget. Each chunk is embedded with its title and section
 its size. The collection records its embedding model and refuses another, because vectors from two models
 are not comparable. Alternatives: `bge-m3` (multilingual, larger), OpenAI `text-embedding-3-small` (hosted).
 
-**LLM.** `qwen2.5:7b` by default, measured against `gemma3:4b` on a grounded-QA smoke test before any code
-was written: 4/4 correct with clean citations versus 3.5/4 with a spurious "not found" line
-(engineering log, entry 1). Nemotron 3 Ultra was considered and ruled out: 550B parameters, cloud-only on
-Ollama. The code names no provider; the UI lists installed Ollama models and accepts any OpenAI-compatible
-endpoint with a key that is held in the tab's memory only.
+**LLM.** `qwen2.5:3b` by default. The first choice was `qwen2.5:7b`, measured against `gemma3:4b` on a
+grounded-QA smoke test before any code was written (4/4 with clean citations versus 3.5/4 with a spurious
+"not found"; engineering log, entry 1). When answers had to come back in seconds rather than minutes on a
+CPU, the 7B, 3B and 1.5B Qwen models were run on the full 24-question golden set with the same lean prompt
+(entry 26): 3B scored the same 22/24 as 7B, with higher fact recall and the discount question right, in a
+quarter of the time; 1.5B got the facts (91%) but never cited a passage, which breaks the product's contract.
+Nemotron 3 Ultra was considered and ruled out: 550B parameters, cloud-only on Ollama. The code names no
+provider; the UI lists installed Ollama models and accepts any OpenAI-compatible endpoint with a key that is
+held in the tab's memory only.
 
 **Vector database.** ChromaDB embedded on disk: no server, persistent, metadata filters, same API in
 client/server mode later. SQLite is the source of truth for text and history; Chroma holds vectors only. The
@@ -202,26 +206,35 @@ answers by outcome, stage latency and ingestion at `/metrics`. Health at `/api/h
 
 ## Evaluation results
 
-All runs: `qwen2.5:7b` on a 12-core laptop CPU without a GPU, `nomic-embed-text`, the 8-file sample corpus and the
+All runs: a 10-core laptop CPU (i5-1235U) without a GPU, `nomic-embed-text`, the 8-file sample corpus and the
 24-question golden set. Full reports with every answer are in `eval/results/`.
 
-**Full run (generation included)**
+**Full runs (generation included)**, hybrid retrieval, top-k 5, recursive chunks 1000/150, temperature 0.1
 
-| Run | Accuracy | Answerable accuracy | Fact recall | Citation hit | Refusal accuracy | False refusals | Leaks | Avg s/question |
-|---|---|---|---|---|---|---|---|---|
-| 1 · hybrid · top-k 5 · recursive 1000/150 · temp 0.1 | **91.7%** (22/24) | 90.9% | 91.2% | 90.9% | 100% | 9.1% | 0 | 77 |
-| 2 · same, prompt rule "applying a stated rule is not guessing" | **91.7%** (22/24) | 90.9% | 91.2% | 90.9% | 100% | 9.1% | 0 | 84 |
+| Run | Model · prompt | Accuracy | Fact recall | Citation hit | Refusal accuracy | Leaks | Avg s/question |
+|---|---|---|---|---|---|---|---|
+| 1 | `qwen2.5:7b` · long prompt, 6,000-char context | **91.7%** (22/24) | 91.2% | 90.9% | 100% | 0 | 77 |
+| 2 | `qwen2.5:7b` · + "applying a stated rule is not guessing" | **91.7%** (22/24) | 91.2% | 90.9% | 100% | 0 | 84 |
+| 3 | `qwen2.5:1.5b` · lean prompt, 3,200-char context | 12.5% (3/24) | 91.2% | 4.5% | 100% | 0 | 9.9 |
+| 4 | `qwen2.5:3b` · lean prompt | 75.0% (18/24) | 94.1% | 77.3% | 100% | 1 | 23.7 |
+| 5 | `qwen2.5:3b` · lean prompt, citation rule and example first | **91.7%** (22/24) | 94.1% | 90.9% | 100% | 0 | 20.3 |
+| 6 | run 5 with top-k 3 and a 2,400-char context | 87.5% (21/24) | 91.2% | 90.9% | 100% | 1 | 14.9 |
+| 7 | **run 5 settings, Ollama pinned to the 10 physical cores (the shipped defaults)** | **91.7%** (22/24) | 94.1% | 90.9% | 100% | 0 | **16.1** |
 
-By tag (both runs): factual 100% (8), table 100% (7), numeric 80% (5), synthesis 80% (5), cross-document 0% (1),
-unanswerable 100% (2), pii 100%, ocr 100%, injection 100%. Run 2 was slower only because other jobs shared the CPU.
+Runs 1–2 were made on the power-saver profile (see limitations), runs 3–7 on the performance profile. Runs 3–6 are
+the model comparison (engineering log 25–27): the 1.5B model gets the facts and never cites, so it fails the product's
+contract; the 3B model matches the 7B's score once the citation rule leads the prompt, and it also answers q14, which
+the 7B refused twice. Top-k 3 (run 6) is faster but loses the discount question (needs both tiers in context) and the
+OCR memo (ranked fourth), so top-k 5 stays.
 
-The two misses, both model refusals with the right passages retrieved:
+By tag (run 5): factual 100% (8), table 100% (7), numeric 100% (5), synthesis 80% (5), cross-document 0% (1),
+unanswerable 100% (2), pii 100%, ocr 100%, injection 100%.
 
-- **q14** "What volume discount applies to an order of 120 units?": the discount chunk ranked first (cosine 0.67, BM25 #1),
-  but the model would not map 120 onto the stated 50-unit and 200-unit tiers and refused. Telling it in the prompt that
-  applying a stated rule or range is not guessing (run 2) did not change the outcome, so this is a capacity limit of the
-  7B model rather than a prompt defect. A larger model is the fix; it was not measured here because the brief asked for
-  something that runs without paid access, and the UI makes the comparison a two-field change.
+The two misses of run 5, both with the right passages retrieved:
+
+- **q03** "I want to take 7 consecutive days off": the answer is complete and correct (department head plus the reporting
+  manager, 3 working days' notice) but carries no citation, so it is scored wrong. Citation discipline is the 3B model's weak
+  spot; the prompt example fixed three of the four such answers.
 - **q19** "list price of the product whose pricing is to be reviewed before the launch": a two-document hop. The meeting
   notes (which name FS-900) ranked first, but the catalogue's product table was not in the top 5, so the model had nothing to
   combine. This is the known multi-hop limitation of single-shot retrieval; query decomposition is listed under future work.
@@ -334,10 +347,11 @@ gate (11), PII in code rather than a model (13), deterministic evaluation (18), 
 - PII masking is pattern-based: names and addresses are not masked; an NER pass would be the production answer.
 - Questions that need arithmetic across passages (e.g. list price plus a percentage plan) depend on the model;
   the small local model gets some wrong.
-- Speed on this laptop is bound by memory, not code: with Chrome and the IDE open, Ollama's 4.7 GB model
-  is partly swapped and reads prompts at 7–13 tokens/s, so a 1,200-token prompt takes two to three minutes.
-  The live pipeline shows where the time goes (retrieval ~160 ms, the rest is the model). Free memory, a GPU
-  or a hosted key pasted into the UI brings the same question down to seconds.
+- Speed is the model, not the pipeline: retrieval takes 100–300 ms and the live pipeline shows it; the rest is the
+  CPU reading the prompt and writing the answer. On this laptop a question takes about 12 s end to end (golden-set average 16 s, median 15.6 s; retrieval 80 ms of that) on the performance power
+  profile with `qwen2.5:3b`. The same machine on the power-saver profile (CPU at ~740 MHz) took 100–190 s with the 7B
+  model, which is what started the model comparison. Check `powerprofilesctl get` before judging the numbers; a GPU or
+  a hosted key pasted into the UI answers in one or two seconds.
 - The BM25 index is rebuilt per collection on every change; fine for thousands of chunks, not millions.
 - Conversations have no user ownership; everyone who can reach the server sees every collection.
 - `.docx` only (not `.doc`), `.pdf`, `.txt`, `.md`; no HTML, spreadsheets or images outside PDFs.
@@ -361,8 +375,8 @@ Taken against the running app with the sample corpus (dark theme by default, lig
 
 | | |
 |---|---|
-| ![Knowledge Hub](docs/screenshots/01_knowledge_hub_folders.png) Knowledge Hub: folders with inherited metadata, upload zone, document table | ![Chat scope](docs/screenshots/02_chat_knowledge_selection.png) A chat pinned to the Policies folder (sub-folders follow) |
-| ![Pipeline](docs/screenshots/03_live_pipeline.png) The live pipeline while a question runs: each stage ticked with its time | ![Answer](docs/screenshots/04_answer_with_citation.png) The answer with a citation chip (174 s of generation on this CPU, 1.3 s of retrieval) |
-| ![Viewer](docs/screenshots/05_citation_viewer_highlights.png) Clicking the chip: the cited passage with the answer's words highlighted | ![Original](docs/screenshots/06_original_pdf_overlay.png) The original PDF in the same overlay, rendered server-side at the cited page |
-| ![Trace](docs/screenshots/07_sources_trace_and_query_settings.png) Sources and trace, and the query settings popover with recommended values | ![Document](docs/screenshots/08_document_chunks_metadata.png) A document's chunks, each with a Tag button for chunk-level metadata |
-| ![Light](docs/screenshots/09_light_theme.png) Light theme | |
+| ![Home](docs/screenshots/00_home.png) Home: the two areas as 3D cards that arrive one after the other | ![Knowledge Hub](docs/screenshots/01_knowledge_hub_folders.png) Knowledge Hub: folders with inherited metadata, upload zone, document table |
+| ![Chat scope](docs/screenshots/02_chat_knowledge_selection.png) A new chat starts by choosing what it may read (Policies folder ticked, sub-folders follow) | ![Pipeline](docs/screenshots/03_live_pipeline.png) The live pipeline while a question runs: each stage ticked with its time |
+| ![Answer](docs/screenshots/04_answer_with_citation.png) The same chat before and after: 191.9 s with the 7B model on the power-saver profile, 12.1 s and 12.7 s with `qwen2.5:3b` now | ![Viewer](docs/screenshots/05_citation_viewer_highlights.png) Clicking the chip: the cited passage with the answer's words highlighted |
+| ![Original](docs/screenshots/06_original_pdf_overlay.png) The original PDF in the same overlay, rendered server-side at the cited page | ![Trace](docs/screenshots/07_sources_trace_and_query_settings.png) The sources drawer: every passage with its vector, keyword and title-match ranks |
+| ![Document](docs/screenshots/08_document_chunks_metadata.png) A document's chunks, each with a Tag button for chunk-level metadata | ![Light](docs/screenshots/09_light_theme.png) Light theme |

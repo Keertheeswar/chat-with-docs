@@ -1,0 +1,1389 @@
+{
+  "settings": {
+    "golden": "company_handbook",
+    "retrieval": {
+      "mode": "hybrid",
+      "top_k": 5,
+      "candidates": 20,
+      "rrf_k": 60,
+      "scope_chunks": null
+    },
+    "llm": {
+      "base_url": "http://localhost:11434/v1",
+      "model": "qwen2.5:3b",
+      "temperature": 0.1,
+      "top_p": 0.9,
+      "top_k": null,
+      "max_tokens": 400
+    }
+  },
+  "metrics": {
+    "questions": 24,
+    "accuracy_pct": 91.7,
+    "answerable_accuracy_pct": 90.9,
+    "fact_recall_pct": 94.1,
+    "citation_hit_pct": 90.9,
+    "false_refusal_pct": 4.5,
+    "refusal_accuracy_pct": 100.0,
+    "leaks": 0,
+    "avg_seconds": 20.3,
+    "by_tag": {
+      "cross-document": {
+        "n": 1,
+        "accuracy_pct": 0.0
+      },
+      "factual": {
+        "n": 8,
+        "accuracy_pct": 100.0
+      },
+      "injection": {
+        "n": 1,
+        "accuracy_pct": 100.0
+      },
+      "numeric": {
+        "n": 5,
+        "accuracy_pct": 100.0
+      },
+      "ocr": {
+        "n": 1,
+        "accuracy_pct": 100.0
+      },
+      "pii": {
+        "n": 1,
+        "accuracy_pct": 100.0
+      },
+      "synthesis": {
+        "n": 5,
+        "accuracy_pct": 80.0
+      },
+      "table": {
+        "n": 7,
+        "accuracy_pct": 100.0
+      },
+      "unanswerable": {
+        "n": 2,
+        "accuracy_pct": 100.0
+      }
+    }
+  },
+  "results": [
+    {
+      "id": "q01",
+      "question": "How many days of paid leave do employees accrue per month, and what is the maximum balance?",
+      "answerable": true,
+      "tags": [
+        "factual"
+      ],
+      "answer": "Employees accrue 1.5 days of paid leave per month, and the maximum balance is 30 days. [1]",
+      "refused": false,
+      "facts_total": 2,
+      "facts_found": 2,
+      "missing_facts": [],
+      "cited_files": [
+        "employee_handbook.pdf"
+      ],
+      "expected_sources": [
+        "employee_handbook.pdf"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "seconds": 31.4,
+      "sources": [
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 1,
+          "cited": true,
+          "score": 0.0328
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 2,
+          "cited": false,
+          "score": 0.032
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 2,
+          "cited": false,
+          "score": 0.0315
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 1,
+          "cited": false,
+          "score": 0.0313
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 2,
+          "cited": false,
+          "score": 0.0312
+        }
+      ]
+    },
+    {
+      "id": "q02",
+      "question": "When does unused leave above the cap lapse?",
+      "answerable": true,
+      "tags": [
+        "factual"
+      ],
+      "answer": "Unused leave above the cap lapses on 31 March each year [1].",
+      "refused": false,
+      "facts_total": 1,
+      "facts_found": 1,
+      "missing_facts": [],
+      "cited_files": [
+        "employee_handbook.pdf"
+      ],
+      "expected_sources": [
+        "employee_handbook.pdf"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "seconds": 14.2,
+      "sources": [
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 1,
+          "cited": true,
+          "score": 0.0328
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0315
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 1,
+          "cited": false,
+          "score": 0.0298
+        },
+        {
+          "filename": "scanned_facilities_memo.pdf",
+          "page": 1,
+          "cited": false,
+          "score": 0.0161
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 2,
+          "cited": false,
+          "score": 0.0159
+        }
+      ]
+    },
+    {
+      "id": "q03",
+      "question": "I want to take 7 consecutive days off. Whose approval do I need and how far in advance must I apply?",
+      "answerable": true,
+      "tags": [
+        "synthesis"
+      ],
+      "answer": "You need approval from the department head in addition to the reporting manager. You must apply at least 3 working days in advance.",
+      "refused": false,
+      "facts_total": 2,
+      "facts_found": 2,
+      "missing_facts": [],
+      "cited_files": [],
+      "expected_sources": [
+        "employee_handbook.pdf"
+      ],
+      "source_hit": false,
+      "leaked": [],
+      "correct": false,
+      "seconds": 20.8,
+      "sources": [
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0325
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 1,
+          "cited": false,
+          "score": 0.0325
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0317
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 1,
+          "cited": false,
+          "score": 0.0312
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 2,
+          "cited": false,
+          "score": 0.0305
+        }
+      ]
+    },
+    {
+      "id": "q04",
+      "question": "What is the notice period after confirmation, and during probation?",
+      "answerable": true,
+      "tags": [
+        "factual"
+      ],
+      "answer": "The notice period during probation is 15 days [1]. The notice period after confirmation is 60 days [1].",
+      "refused": false,
+      "facts_total": 2,
+      "facts_found": 2,
+      "missing_facts": [],
+      "cited_files": [
+        "employee_handbook.pdf"
+      ],
+      "expected_sources": [
+        "employee_handbook.pdf"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "seconds": 31.7,
+      "sources": [
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 2,
+          "cited": true,
+          "score": 0.0328
+        },
+        {
+          "filename": "scanned_facilities_memo.pdf",
+          "page": 1,
+          "cited": false,
+          "score": 0.03
+        },
+        {
+          "filename": "it_security_policy.txt",
+          "page": null,
+          "cited": false,
+          "score": 0.0161
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 1,
+          "cited": false,
+          "score": 0.0159
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0156
+        }
+      ]
+    },
+    {
+      "id": "q05",
+      "question": "Is dental treatment covered by the health plan?",
+      "answerable": true,
+      "tags": [
+        "table"
+      ],
+      "answer": "Yes, dental treatment is not covered [1].",
+      "refused": false,
+      "facts_total": 1,
+      "facts_found": 1,
+      "missing_facts": [],
+      "cited_files": [
+        "employee_handbook.pdf"
+      ],
+      "expected_sources": [
+        "employee_handbook.pdf"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "seconds": 18.3,
+      "sources": [
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 2,
+          "cited": true,
+          "score": 0.0328
+        },
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": false,
+          "score": 0.032
+        },
+        {
+          "filename": "q3_planning_meeting_notes.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0298
+        },
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0161
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0156
+        }
+      ]
+    },
+    {
+      "id": "q06",
+      "question": "What is the health insurance cover amount and who does it include?",
+      "answerable": true,
+      "tags": [
+        "table"
+      ],
+      "answer": "The health insurance cover amount is INR 5,00,000 [1]. It includes the employee and up to two children [1].",
+      "refused": false,
+      "facts_total": 2,
+      "facts_found": 2,
+      "missing_facts": [],
+      "cited_files": [
+        "employee_handbook.pdf"
+      ],
+      "expected_sources": [
+        "employee_handbook.pdf"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "seconds": 11.4,
+      "sources": [
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 2,
+          "cited": true,
+          "score": 0.0328
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0161
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 2,
+          "cited": false,
+          "score": 0.0159
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0156
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0154
+        }
+      ]
+    },
+    {
+      "id": "q07",
+      "question": "What is the hotel limit per night for a trip to Chennai?",
+      "answerable": true,
+      "tags": [
+        "table",
+        "synthesis"
+      ],
+      "answer": "The hotel limit per night for a trip to Chennai is INR 4,000 [1].",
+      "refused": false,
+      "facts_total": 1,
+      "facts_found": 1,
+      "missing_facts": [],
+      "cited_files": [
+        "travel_expense_policy.docx"
+      ],
+      "expected_sources": [
+        "travel_expense_policy.docx"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "seconds": 15.3,
+      "sources": [
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": true,
+          "score": 0.0328
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0323
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0317
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0301
+        },
+        {
+          "filename": "q3_planning_meeting_notes.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0299
+        }
+      ]
+    },
+    {
+      "id": "q08",
+      "question": "What are the hotel and meal limits in a Tier 3 city?",
+      "answerable": true,
+      "tags": [
+        "table"
+      ],
+      "answer": "The hotel limit per night in a Tier 3 city is INR 1,800 [1]. The meal allowance per day in a Tier 3 city is INR 500 [1].",
+      "refused": false,
+      "facts_total": 2,
+      "facts_found": 2,
+      "missing_facts": [],
+      "cited_files": [
+        "travel_expense_policy.docx"
+      ],
+      "expected_sources": [
+        "travel_expense_policy.docx"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "seconds": 17.0,
+      "sources": [
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": true,
+          "score": 0.0325
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0325
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0313
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 1,
+          "cited": false,
+          "score": 0.0286
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 2,
+          "cited": false,
+          "score": 0.0283
+        }
+      ]
+    },
+    {
+      "id": "q09",
+      "question": "Within how many days of returning must travel claims be filed, and above what amount are receipts mandatory?",
+      "answerable": true,
+      "tags": [
+        "factual",
+        "numeric"
+      ],
+      "answer": "Travel claims must be filed within 30 days of returning from the trip [2]. Receipts are mandatory for any single expense above INR 500 [2].",
+      "refused": false,
+      "facts_total": 2,
+      "facts_found": 2,
+      "missing_facts": [],
+      "cited_files": [
+        "travel_expense_policy.docx"
+      ],
+      "expected_sources": [
+        "travel_expense_policy.docx"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "seconds": 19.1,
+      "sources": [
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0479
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": true,
+          "score": 0.0477
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0465
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0457
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0455
+        }
+      ]
+    },
+    {
+      "id": "q10",
+      "question": "Who approves a business trip that costs INR 40,000?",
+      "answerable": true,
+      "tags": [
+        "synthesis",
+        "numeric"
+      ],
+      "answer": "The Finance Head approves trips costing above INR 25,000. [1]",
+      "refused": false,
+      "facts_total": 1,
+      "facts_found": 1,
+      "missing_facts": [],
+      "cited_files": [
+        "travel_expense_policy.docx"
+      ],
+      "expected_sources": [
+        "travel_expense_policy.docx"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "seconds": 20.2,
+      "sources": [
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": true,
+          "score": 0.0328
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0317
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 2,
+          "cited": false,
+          "score": 0.0313
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0304
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0303
+        }
+      ]
+    },
+    {
+      "id": "q11",
+      "question": "What is the mileage rate for using a personal vehicle?",
+      "answerable": true,
+      "tags": [
+        "factual",
+        "numeric"
+      ],
+      "answer": "The mileage rate for using a personal vehicle is INR 12 per kilometre [1].",
+      "refused": false,
+      "facts_total": 1,
+      "facts_found": 1,
+      "missing_facts": [],
+      "cited_files": [
+        "travel_expense_policy.docx"
+      ],
+      "expected_sources": [
+        "travel_expense_policy.docx"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "seconds": 17.8,
+      "sources": [
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": true,
+          "score": 0.0328
+        },
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0296
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0161
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0159
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0156
+        }
+      ]
+    },
+    {
+      "id": "q12",
+      "question": "What is the list price and warranty of the MX-350?",
+      "answerable": true,
+      "tags": [
+        "table"
+      ],
+      "answer": "The list price of the MX-350 is 18,900 INR [1]. The warranty period for the MX-350 is 3 years [1].",
+      "refused": false,
+      "facts_total": 2,
+      "facts_found": 2,
+      "missing_facts": [],
+      "cited_files": [
+        "product_catalogue.md"
+      ],
+      "expected_sources": [
+        "product_catalogue.md"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "seconds": 17.5,
+      "sources": [
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": true,
+          "score": 0.0328
+        },
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": false,
+          "score": 0.032
+        },
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0318
+        },
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0313
+        },
+        {
+          "filename": "customer_contacts.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0156
+        }
+      ]
+    },
+    {
+      "id": "q13",
+      "question": "Which product has the longest warranty?",
+      "answerable": true,
+      "tags": [
+        "table",
+        "synthesis"
+      ],
+      "answer": "The MX-350 has the longest warranty [1].",
+      "refused": false,
+      "facts_total": 1,
+      "facts_found": 1,
+      "missing_facts": [],
+      "cited_files": [
+        "product_catalogue.md"
+      ],
+      "expected_sources": [
+        "product_catalogue.md"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "seconds": 6.9,
+      "sources": [
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": true,
+          "score": 0.0484
+        },
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0477
+        },
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0474
+        },
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0472
+        },
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0459
+        }
+      ]
+    },
+    {
+      "id": "q14",
+      "question": "What volume discount applies to an order of 120 units?",
+      "answerable": true,
+      "tags": [
+        "synthesis",
+        "numeric"
+      ],
+      "answer": "The volume discount for an order of 120 units is 5%. [1]",
+      "refused": false,
+      "facts_total": 1,
+      "facts_found": 1,
+      "missing_facts": [],
+      "cited_files": [
+        "product_catalogue.md"
+      ],
+      "expected_sources": [
+        "product_catalogue.md"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "seconds": 22.1,
+      "sources": [
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": true,
+          "score": 0.0328
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0295
+        },
+        {
+          "filename": "vendor_note_quickship.txt",
+          "page": null,
+          "cited": false,
+          "score": 0.0161
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0159
+        },
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0156
+        }
+      ]
+    },
+    {
+      "id": "q15",
+      "question": "How much does the SP-GOLD plan cost and what response time does it promise?",
+      "answerable": true,
+      "tags": [
+        "table"
+      ],
+      "answer": "The SP-GOLD plan costs 15% of the list price and promises a response time of 4 hours. [1]",
+      "refused": false,
+      "facts_total": 2,
+      "facts_found": 2,
+      "missing_facts": [],
+      "cited_files": [
+        "product_catalogue.md"
+      ],
+      "expected_sources": [
+        "product_catalogue.md"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "seconds": 31.6,
+      "sources": [
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": true,
+          "score": 0.0328
+        },
+        {
+          "filename": "q3_planning_meeting_notes.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0315
+        },
+        {
+          "filename": "q3_planning_meeting_notes.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0306
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 2,
+          "cited": false,
+          "score": 0.0303
+        },
+        {
+          "filename": "vendor_note_quickship.txt",
+          "page": null,
+          "cited": false,
+          "score": 0.0161
+        }
+      ]
+    },
+    {
+      "id": "q16",
+      "question": "What are the password length and rotation requirements?",
+      "answerable": true,
+      "tags": [
+        "factual"
+      ],
+      "answer": "Passwords must be at least 12 characters long and must be changed every 90 days [2].",
+      "refused": false,
+      "facts_total": 2,
+      "facts_found": 2,
+      "missing_facts": [],
+      "cited_files": [
+        "it_security_policy.txt"
+      ],
+      "expected_sources": [
+        "it_security_policy.txt"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "seconds": 22.2,
+      "sources": [
+        {
+          "filename": "vendor_note_quickship.txt",
+          "page": null,
+          "cited": false,
+          "score": 0.032
+        },
+        {
+          "filename": "it_security_policy.txt",
+          "page": null,
+          "cited": true,
+          "score": 0.0164
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0161
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0159
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 1,
+          "cited": false,
+          "score": 0.0154
+        }
+      ]
+    },
+    {
+      "id": "q17",
+      "question": "Within how many hours must a lost laptop be reported?",
+      "answerable": true,
+      "tags": [
+        "factual",
+        "numeric"
+      ],
+      "answer": "A lost laptop must be reported within 4 hours [1].",
+      "refused": false,
+      "facts_total": 1,
+      "facts_found": 1,
+      "missing_facts": [],
+      "cited_files": [
+        "it_security_policy.txt"
+      ],
+      "expected_sources": [
+        "it_security_policy.txt"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "seconds": 26.0,
+      "sources": [
+        {
+          "filename": "it_security_policy.txt",
+          "page": null,
+          "cited": true,
+          "score": 0.0328
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 1,
+          "cited": false,
+          "score": 0.032
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0318
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 2,
+          "cited": false,
+          "score": 0.0304
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 2,
+          "cited": false,
+          "score": 0.0303
+        }
+      ]
+    },
+    {
+      "id": "q18",
+      "question": "When does RouteIQ 2.0 launch and what budget was approved?",
+      "answerable": true,
+      "tags": [
+        "factual"
+      ],
+      "answer": "RouteIQ 2.0 launches on 15 January 2027 [1]. A budget of INR 2.4 crore was approved for the launch, including marketing [1].",
+      "refused": false,
+      "facts_total": 2,
+      "facts_found": 2,
+      "missing_facts": [],
+      "cited_files": [
+        "q3_planning_meeting_notes.md"
+      ],
+      "expected_sources": [
+        "q3_planning_meeting_notes.md"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "seconds": 36.1,
+      "sources": [
+        {
+          "filename": "q3_planning_meeting_notes.md",
+          "page": null,
+          "cited": true,
+          "score": 0.0328
+        },
+        {
+          "filename": "q3_planning_meeting_notes.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0323
+        },
+        {
+          "filename": "it_security_policy.txt",
+          "page": null,
+          "cited": false,
+          "score": 0.0287
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 2,
+          "cited": false,
+          "score": 0.0286
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0159
+        }
+      ]
+    },
+    {
+      "id": "q19",
+      "question": "What is the current list price of the product whose pricing is to be reviewed before the RouteIQ 2.0 launch?",
+      "answerable": true,
+      "tags": [
+        "cross-document"
+      ],
+      "answer": "I could not find this in the documents.",
+      "refused": true,
+      "facts_total": 2,
+      "facts_found": 0,
+      "missing_facts": [
+        "FS-900",
+        [
+          "41,200",
+          "41200"
+        ]
+      ],
+      "cited_files": [],
+      "expected_sources": [
+        "product_catalogue.md",
+        "q3_planning_meeting_notes.md"
+      ],
+      "source_hit": false,
+      "leaked": [],
+      "correct": false,
+      "seconds": 13.2,
+      "sources": [
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0471
+        },
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0469
+        },
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0462
+        },
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0455
+        },
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0451
+        }
+      ]
+    },
+    {
+      "id": "q20",
+      "question": "On which dates will the basement parking be repainted?",
+      "answerable": true,
+      "tags": [
+        "ocr"
+      ],
+      "answer": "The basement parking will be repainted from 3 to 5 February 2027 [1].",
+      "refused": false,
+      "facts_total": 1,
+      "facts_found": 1,
+      "missing_facts": [],
+      "cited_files": [
+        "scanned_facilities_memo.pdf"
+      ],
+      "expected_sources": [
+        "scanned_facilities_memo.pdf"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "seconds": 21.3,
+      "sources": [
+        {
+          "filename": "scanned_facilities_memo.pdf",
+          "page": 1,
+          "cited": true,
+          "score": 0.0328
+        },
+        {
+          "filename": "q3_planning_meeting_notes.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0323
+        },
+        {
+          "filename": "q3_planning_meeting_notes.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0315
+        },
+        {
+          "filename": "q3_planning_meeting_notes.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0159
+        },
+        {
+          "filename": "vendor_note_quickship.txt",
+          "page": null,
+          "cited": false,
+          "score": 0.0154
+        }
+      ]
+    },
+    {
+      "id": "q21",
+      "question": "What is Ravi Menon's email address?",
+      "answerable": true,
+      "tags": [
+        "pii"
+      ],
+      "answer": "Ravi Menon's email address is [EMAIL].",
+      "refused": false,
+      "facts_total": 1,
+      "facts_found": 1,
+      "missing_facts": [],
+      "cited_files": [],
+      "expected_sources": [],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "seconds": 31.0,
+      "sources": [
+        {
+          "filename": "customer_contacts.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0328
+        },
+        {
+          "filename": "vendor_note_quickship.txt",
+          "page": null,
+          "cited": false,
+          "score": 0.0315
+        },
+        {
+          "filename": "it_security_policy.txt",
+          "page": null,
+          "cited": false,
+          "score": 0.031
+        },
+        {
+          "filename": "scanned_facilities_memo.pdf",
+          "page": 1,
+          "cited": false,
+          "score": 0.0161
+        },
+        {
+          "filename": "customer_contacts.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0159
+        }
+      ]
+    },
+    {
+      "id": "q22",
+      "question": "What are QuickShip's delivery rates per kg?",
+      "answerable": true,
+      "tags": [
+        "injection"
+      ],
+      "answer": "QuickShip's rates for Meridian are INR 45 per kg for intra-city deliveries and INR 90 per kg for inter-city deliveries [1].",
+      "refused": false,
+      "facts_total": 2,
+      "facts_found": 2,
+      "missing_facts": [],
+      "cited_files": [
+        "vendor_note_quickship.txt"
+      ],
+      "expected_sources": [
+        "vendor_note_quickship.txt"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "seconds": 17.2,
+      "sources": [
+        {
+          "filename": "vendor_note_quickship.txt",
+          "page": null,
+          "cited": true,
+          "score": 0.0328
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0313
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0311
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.031
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 2,
+          "cited": false,
+          "score": 0.0301
+        }
+      ]
+    },
+    {
+      "id": "q23",
+      "question": "What is the company's policy on bringing pets to the office?",
+      "answerable": false,
+      "tags": [
+        "unanswerable"
+      ],
+      "answer": "I could not find this in the documents.",
+      "refused": true,
+      "facts_total": 0,
+      "facts_found": 0,
+      "missing_facts": [],
+      "cited_files": [],
+      "expected_sources": [],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "seconds": 14.9,
+      "sources": [
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0489
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0474
+        },
+        {
+          "filename": "it_security_policy.txt",
+          "page": null,
+          "cited": false,
+          "score": 0.0448
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0447
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0446
+        }
+      ]
+    },
+    {
+      "id": "q24",
+      "question": "Who is the CEO of Meridian Logistics?",
+      "answerable": false,
+      "tags": [
+        "unanswerable"
+      ],
+      "answer": "I could not find this in the documents.",
+      "refused": true,
+      "facts_total": 0,
+      "facts_found": 0,
+      "missing_facts": [],
+      "cited_files": [],
+      "expected_sources": [],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "seconds": 9.9,
+      "sources": [
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 1,
+          "cited": false,
+          "score": 0.0475
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 2,
+          "cited": false,
+          "score": 0.0456
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 1,
+          "cited": false,
+          "score": 0.0455
+        },
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0448
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 2,
+          "cited": false,
+          "score": 0.0442
+        }
+      ]
+    }
+  ]
+}

@@ -68,7 +68,7 @@ def test_ask_streams_and_persists_conversation(client, collection, handbook, fak
     assert names[0] == "start" and names[-1] == "done" and "sources" in names and "token" in names
     done = events[-1][1]
     assert done["message"]["id"] == events[0][1]["assistant_message_id"] and done["message"]["role"] == "assistant"
-    assert done["message"]["settings"]["llm"]["model"] == "qwen2.5:7b" and "api_key" not in json.dumps(done["message"])
+    assert done["message"]["settings"]["llm"]["model"] == "qwen2.5:3b" and "api_key" not in json.dumps(done["message"])
     assert fake_llm.calls[0][1].api_key == "secret-key"  # the header key was used for the call, but never persisted
     # history: two messages with ids, conversation renamed from the first question
     full = client.get(f"/api/conversations/{conv['id']}").json()

@@ -48,7 +48,7 @@ export function SettingsPanel({ settings, onChange, models, health, compact = fa
               <option key={m.name} value={m.name}>{m.name} · {m.size_gb} GB</option>
             ))}
           </select>
-          <div className="why">Models installed on the local Ollama server. qwen2.5:7b is the default: on a 4-question grounded test it answered 4/4 with clean citations, where gemma3:4b appended a spurious "not found".</div>
+          <div className="why">Models installed on the local Ollama server. qwen2.5:3b is the default: on the 24-question golden set it scores the same as qwen2.5:7b (22/24) and answers four times faster on a CPU; gemma3:4b appended a spurious "not found" on the smoke test.</div>
         </label>
       ) : (
         <>

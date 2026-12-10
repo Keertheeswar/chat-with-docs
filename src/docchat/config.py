@@ -25,16 +25,16 @@ class Settings:
 
     llm_base_url: str = "http://localhost:11434/v1"
     llm_api_key: str = "ollama"
-    llm_model: str = "qwen2.5:7b"
+    llm_model: str = "qwen2.5:3b"  # same golden-set score as qwen2.5:7b at a quarter of the time on this CPU (log 26)
     embedding_model: str = "nomic-embed-text"
     embedding_batch_size: int = 16
-    timeout_seconds: float = 600.0  # a 7B model on CPU can need minutes for a long answer
+    timeout_seconds: float = 600.0  # a large model on a slow CPU can need minutes for a long answer
     data_dir: Path = DEFAULT_DATA_DIR
     max_upload_mb: int = 25
     allowed_extensions: tuple[str, ...] = (".pdf", ".docx", ".txt", ".md")
-    context_budget_chars: int = 6000  # ~1,500 tokens of retrieved text per answer; keeps CPU latency bounded
+    context_budget_chars: int = 3200  # ~800 tokens of retrieved text per answer: on a CPU the prompt is what costs time
     min_relevance: float = 0.35  # cosine similarity of the best hit below which we refuse instead of guessing
-    history_turns: int = 3  # previous question/answer pairs sent to the model
+    history_turns: int = 2  # previous question/answer pairs sent to the model
     log_json: bool = True
     cors_origins: tuple[str, ...] = field(default_factory=lambda: ("http://localhost:5173",))
 

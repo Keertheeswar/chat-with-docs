@@ -32,15 +32,26 @@ def test_ollama_stream_sends_options_and_yields_tokens(monkeypatch):
 
     real = _serve(handler)
     try:
-        llm = OllamaLLM()
-        settings = LLMSettings(base_url="http://localhost:11434/v1", api_key="", model="qwen2.5:7b", temperature=0, top_p=0.9, top_k=40, max_tokens=50)
+        llm = OllamaLLM(num_thread=4)
+        settings = LLMSettings(base_url="http://localhost:11434/v1", api_key="", model="qwen2.5:3b", temperature=0, top_p=0.9, top_k=40, max_tokens=50)
         assert "".join(llm.stream([{"role": "user", "content": "hi"}], settings)) == "Hello"
     finally:
         httpx.stream = real
     assert seen["url"] == "http://localhost:11434/api/chat"
     body = seen["body"]
-    assert body["model"] == "qwen2.5:7b" and body["stream"] is True and body["keep_alive"] == OLLAMA_KEEP_ALIVE
-    assert body["options"] == {"temperature": 0, "top_p": 0.9, "num_predict": 50, "num_ctx": OLLAMA_NUM_CTX, "top_k": 40}
+    assert body["model"] == "qwen2.5:3b" and body["stream"] is True and body["keep_alive"] == OLLAMA_KEEP_ALIVE
+    assert body["options"] == {"temperature": 0, "top_p": 0.9, "num_predict": 50, "num_ctx": OLLAMA_NUM_CTX, "top_k": 40, "num_thread": 4}
+
+
+def test_thread_count_comes_from_physical_cores_or_the_environment(monkeypatch):
+    from docchat.llm import physical_cores
+
+    monkeypatch.setenv("OLLAMA_NUM_THREAD", "7")
+    assert physical_cores() == 7 and OllamaLLM().num_thread == 7
+    monkeypatch.delenv("OLLAMA_NUM_THREAD")
+    cores = physical_cores()  # whatever this machine has; must be a positive count or unknown
+    assert cores is None or cores >= 1
+    assert OllamaLLM(num_thread=0).num_thread == 0  # 0 = let Ollama choose
 
 
 def test_ollama_errors_become_llm_errors():

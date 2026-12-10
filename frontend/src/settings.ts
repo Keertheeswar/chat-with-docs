@@ -6,7 +6,7 @@ const KEY = 'docchat.settings.v2'
 // Recommended values for grounded question answering: temperature 0 so the same question gives the same answer,
 // top-p 0.9 to trim the long tail of unlikely words, five passages with hybrid retrieval. Each one is explained in the UI.
 export const DEFAULT_SETTINGS: UISettings = {
-  llm: { provider: 'ollama', base_url: 'https://api.openai.com/v1', model: '', api_key: '', temperature: 0, top_p: 0.9, top_k: null, max_tokens: 700 },
+  llm: { provider: 'ollama', base_url: 'https://api.openai.com/v1', model: '', api_key: '', temperature: 0, top_p: 0.9, top_k: null, max_tokens: 400 },
   retrieval: { mode: 'hybrid', top_k: 5, filters: {} },
   mask_pii_in_answer: true,
   theme: 'dark',

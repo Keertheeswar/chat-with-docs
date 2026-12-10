@@ -124,7 +124,7 @@ class LLMIn(BaseModel):
     temperature: float = Field(default=0.1, ge=0, le=2)
     top_p: float = Field(default=0.9, gt=0, le=1)
     top_k: int | None = Field(default=None, ge=1, le=200)
-    max_tokens: int = Field(default=700, ge=50, le=4000)
+    max_tokens: int = Field(default=400, ge=50, le=4000)
 
 
 class AskIn(BaseModel):
