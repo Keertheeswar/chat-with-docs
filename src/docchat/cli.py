@@ -84,7 +84,7 @@ def cmd_eval(args, settings: Settings) -> int:
     ids = [i.strip() for i in args.ids.split(",")] if args.ids else None
     for r in run_eval(ctx.engine, coll["id"], golden, retrieval, llm, ids=ids):
         results.append(r)
-        print(f"{r['id']:<6} {'ok ' if r['correct'] else 'MISS'} {r['facts_found']}/{r['facts_total']} facts, cited={','.join(r['cited_files']) or '-'}, {r['seconds']}s")
+        print(f"{r['id']:<6} {'ok ' if r['correct'] else 'MISS'} {r['facts_found']}/{r['facts_total']} facts, cited={','.join(r['cited_files']) or '-'}, {r['seconds']}s", flush=True)
     metrics = summarise(results)
     run_settings = {"golden": golden.name, "retrieval": retrieval.public(), "llm": llm.public()}
     ctx.db.add_eval_run(new_id("eval"), coll["id"], golden.name, run_settings, metrics, results)
