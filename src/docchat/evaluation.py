@@ -115,9 +115,11 @@ def summarise(results: list[dict]) -> dict:
 
 
 def run_eval(engine: AnswerEngine, collection_id: str, golden: GoldenSet, retrieval: RetrievalSettings, llm: LLMSettings,
-             on_result: Callable[[dict], None] | None = None) -> Iterator[dict]:
-    """Yields one scored result per question; the caller summarises with ``summarise``."""
+             on_result: Callable[[dict], None] | None = None, ids: list[str] | None = None) -> Iterator[dict]:
+    """Yields one scored result per question (all, or only ``ids``); the caller summarises with ``summarise``."""
     for q in golden.questions:
+        if ids and q.id not in ids:
+            continue
         started = time.perf_counter()
         answer, sources = "", []
         for event in engine.ask(AskRequest(collection_id, q.question, [], retrieval, llm)):
@@ -151,3 +153,27 @@ def report_markdown(golden: GoldenSet, settings: dict, metrics: dict, results: l
     for r in results:
         lines += [f"### {r['id']}: {r['question']}", "", r["answer"].strip() or "(empty)", ""]
     return "\n".join(lines)
+
+
+def retrieval_eval(retriever, collection_id: str, golden: GoldenSet, retrieval: RetrievalSettings) -> dict:
+    """Retrieval-only metrics, no generation: does an expected source document reach the top-k, and at which rank?
+
+    Runs in seconds, so it is the tool for comparing retrieval modes, chunking strategies and top-k on the same
+    questions before paying for a full generation run. ``hit_at_1``/``hit_at_k`` are percentages, ``mrr`` is the mean
+    reciprocal rank of the first expected source.
+    """
+    questions = [q for q in golden.questions if q.answerable and q.expected_sources]
+    hits1 = hitsk = 0
+    rr_total = 0.0
+    rows = []
+    for q in questions:
+        results = retriever.search(collection_id, q.question, retrieval)
+        files = [retriever.db.get_document(r.chunk["document_id"])["filename"] for r in results]
+        rank = next((i + 1 for i, f in enumerate(files) if f in q.expected_sources), None)
+        hits1 += int(rank == 1)
+        hitsk += int(rank is not None)
+        rr_total += 1 / rank if rank else 0.0
+        rows.append({"id": q.id, "rank": rank, "top": files[:3]})
+    n = len(questions) or 1
+    return {"questions": len(questions), "hit_at_1_pct": round(100 * hits1 / n, 1), "hit_at_k_pct": round(100 * hitsk / n, 1), "mrr": round(rr_total / n, 3),
+            "top_k": retrieval.top_k, "mode": retrieval.mode, "rows": rows}

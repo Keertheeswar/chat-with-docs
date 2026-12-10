@@ -10,7 +10,7 @@ from pathlib import Path
 from .api import AppContext, create_app
 from .chunking import STRATEGIES, ChunkingConfig
 from .config import PACKAGE_ROOT, Settings
-from .evaluation import load_golden, report_markdown, run_eval, summarise
+from .evaluation import load_golden, report_markdown, retrieval_eval, run_eval, summarise
 from .ids import new_id
 from .ingest import IngestOptions
 from .llm import LLMSettings
@@ -73,9 +73,16 @@ def cmd_eval(args, settings: Settings) -> int:
     coll = _collection(ctx, args.collection)
     golden = load_golden(Path(args.golden))
     retrieval = RetrievalSettings(mode=args.mode, top_k=args.top_k)
+    if args.retrieval_only:
+        metrics = retrieval_eval(ctx.retriever, coll["id"], golden, retrieval)
+        for row in metrics.pop("rows"):
+            print(f"{row['id']:<6} rank={row['rank'] or '-':<3} top={row['top']}")
+        print(json.dumps(metrics, indent=2))
+        return 0
     llm = LLMSettings(settings.llm_base_url, settings.llm_api_key, args.model or settings.llm_model)
     results = []
-    for r in run_eval(ctx.engine, coll["id"], golden, retrieval, llm):
+    ids = [i.strip() for i in args.ids.split(",")] if args.ids else None
+    for r in run_eval(ctx.engine, coll["id"], golden, retrieval, llm, ids=ids):
         results.append(r)
         print(f"{r['id']:<6} {'ok ' if r['correct'] else 'MISS'} {r['facts_found']}/{r['facts_total']} facts, cited={','.join(r['cited_files']) or '-'}, {r['seconds']}s")
     metrics = summarise(results)
@@ -127,6 +134,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--top-k", type=int, default=5)
     p.add_argument("--model", default=None)
     p.add_argument("--out", default=str(PACKAGE_ROOT / "eval" / "results"))
+    p.add_argument("--ids", default="", help="comma-separated question ids to run (default: all)")
+    p.add_argument("--retrieval-only", action="store_true", help="no generation: hit@1, hit@k and MRR of the expected sources")
     p.set_defaults(func=cmd_eval)
 
     args = parser.parse_args(argv)

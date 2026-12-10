@@ -68,3 +68,9 @@ def test_run_eval_end_to_end_with_fakes(ctx, handbook, fake_llm, tmp_path: Path)
     assert metrics["accuracy_pct"] == 100.0 and results[0]["cited_files"] == ["handbook.md"]
     report = report_markdown(golden, {"x": 1}, metrics, results)
     assert "| q1 |" in report and "accuracy_pct" in report
+    only = list(run_eval(ctx.engine, "col_1", golden, RetrievalSettings(top_k=2), LLMSettings("u", "k", "m"), ids=["q2"]))
+    assert [r["id"] for r in only] == ["q2"]
+    from docchat.evaluation import retrieval_eval
+
+    r = retrieval_eval(ctx.retriever, "col_1", golden, RetrievalSettings(top_k=3))
+    assert r["questions"] == 1 and r["hit_at_1_pct"] == 100.0 and r["mrr"] == 1.0 and r["rows"][0]["rank"] == 1
