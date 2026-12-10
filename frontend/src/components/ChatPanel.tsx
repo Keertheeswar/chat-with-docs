@@ -23,6 +23,9 @@ interface Props {
   onSettings: (update: (s: UISettings) => UISettings) => void
   onNewChat: () => void
   onRename: (title: string) => void
+  onKnowledge: () => void
+  sourcesOpen: boolean
+  onToggleSources: () => void
 }
 
 const EXAMPLES = [
@@ -76,6 +79,8 @@ export function ChatPanel(p: Props) {
           )}
           <div className="s"><span className="led" /> RAG active · {modelName} · {p.scopeLabel}{p.conversation ? <span className="mono"> · {p.conversation.id}</span> : null}</div>
         </div>
+        <button className="icon-btn" title="Change the knowledge this chat may read" onClick={p.onKnowledge} disabled={!p.conversation}>📚</button>
+        <button className={`icon-btn ${p.sourcesOpen ? 'active' : ''}`} title="Show sources and the retrieval trace" onClick={p.onToggleSources}>🔍</button>
         <button className={`icon-btn ${tuning ? 'active' : ''}`} title="Retrieval and sampling for this chat" onClick={() => setTuning((v) => !v)}>⚙</button>
         <button className="icon-btn" title="New chat" onClick={p.onNewChat} style={{ fontSize: 18 }}>＋</button>
       </div>
@@ -94,9 +99,9 @@ export function ChatPanel(p: Props) {
         {!p.conversation && (
           <div className="empty">
             <Orb size="big" />
-            <h3>Pick a chat or start a new one</h3>
-            <div>Each chat can be pinned to folders or documents in the Knowledge Hub; every answer cites the passages it came from.</div>
-            <button className="btn primary" onClick={p.onNewChat}>New chat</button>
+            <h3>Start an agent chat</h3>
+            <div>You first pick the folders or files the agent may read; every answer then cites the passages it came from.</div>
+            <button className="btn primary" onClick={p.onNewChat}>New agent chat</button>
           </div>
         )}
         {p.conversation && p.messages.length === 0 && (

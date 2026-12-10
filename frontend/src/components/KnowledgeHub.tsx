@@ -110,9 +110,9 @@ export function KnowledgeHub(p: Props) {
         )}
 
         <table className="table" style={{ marginTop: 10 }}>
-          <thead><tr><th>File name</th><th>Status</th><th>Metadata</th><th className="num">Chunks</th></tr></thead>
+          <thead><tr><th>File name</th><th>Status</th><th>Metadata</th><th className="num">Chunks</th><th>Added</th><th className="num">Size</th></tr></thead>
           <tbody>
-            {docs.length === 0 && <tr><td colSpan={4} className="muted small">No documents here yet.</td></tr>}
+            {docs.length === 0 && <tr><td colSpan={6} className="muted small">No documents here yet.</td></tr>}
             {docs.map((d) => (
               <tr key={d.id} className="click" onClick={() => p.onOpenDocument(d.id)}>
                 <td>

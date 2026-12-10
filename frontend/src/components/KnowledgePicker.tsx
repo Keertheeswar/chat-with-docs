@@ -1,17 +1,18 @@
 import type { ReactNode } from 'react'
-import type { Conversation, Doc, Folder } from '../types'
+import type { Doc, Folder } from '../types'
 
 interface Props {
-  conversation: Conversation
+  folderIds: string[]
+  documentIds: string[]
   folders: Folder[]
   documents: Doc[]
   onChange: (folder_ids: string[], document_ids: string[]) => void
 }
 
-/** Which knowledge this chat may use: whole folders (sub-folders included) and/or single documents. Nothing ticked = everything. */
-export function KnowledgePicker({ conversation, folders, documents, onChange }: Props) {
-  const fids = new Set(conversation.folder_ids ?? [])
-  const dids = new Set(conversation.document_ids ?? [])
+/** Which knowledge a chat may use: whole folders (sub-folders included) and/or single documents. Nothing ticked = everything. */
+export function KnowledgePicker({ folderIds, documentIds, folders, documents, onChange }: Props) {
+  const fids = new Set(folderIds)
+  const dids = new Set(documentIds)
   const toggleFolder = (id: string) => { const s = new Set(fids); s.has(id) ? s.delete(id) : s.add(id); onChange(Array.from(s), Array.from(dids)) }
   const toggleDoc = (id: string) => { const s = new Set(dids); s.has(id) ? s.delete(id) : s.add(id); onChange(Array.from(fids), Array.from(s)) }
   const covered = (doc: Doc) => { // a document already inside a ticked folder (or one of its ancestors)

@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ask } from './api'
 import { useSettings } from './settings'
+import { AgentRail } from './components/AgentRail'
+import { AgentSetup } from './components/AgentSetup'
 import { ChatPanel } from './components/ChatPanel'
 import { DocumentView } from './components/DocumentView'
 import { DocViewer, type ViewerTarget } from './components/DocViewer'
 import { EvalView } from './components/EvalView'
 import { FolderDialog } from './components/FolderDialog'
+import { Home } from './components/Home'
 import { KnowledgeHub } from './components/KnowledgeHub'
-import { KnowledgePicker } from './components/KnowledgePicker'
-import { Nav, type NavPage } from './components/Nav'
 import { SettingsPanel } from './components/SettingsPanel'
 import { SourcesPanel } from './components/SourcesPanel'
+import { TopBar, type Page } from './components/TopBar'
 import { UploadDialog, type UploadFields } from './components/UploadDialog'
 import { sentenceFor } from './highlight'
 import type { Collection, Conversation, Doc, DocumentMeta, Facets, Folder, Health, Message, ModelsInfo, Source, Stage, Trace } from './types'
@@ -26,8 +28,9 @@ export default function App() {
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [conversationId, setConversationId] = useState<string | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
-  const [page, setPage] = useState<NavPage>('knowledge')
-  const [agentsTab, setAgentsTab] = useState<'knowledge' | 'sources'>('knowledge')
+  const [page, setPage] = useState<Page>('home')
+  const [setup, setSetup] = useState(false)        // the knowledge-selection step of a chat is showing
+  const [sourcesOpen, setSourcesOpen] = useState(false)
   const [activeFolderId, setActiveFolderId] = useState<string | null>(null)
   const [openDocId, setOpenDocId] = useState<string | null>(null)
   const [viewer, setViewer] = useState<ViewerTarget | null>(null)
@@ -81,18 +84,19 @@ export default function App() {
     setMessages([])
     setActiveFolderId(null)
     setOpenDocId(null)
-    loadCollection(collectionId).then((convs) => { if (convs[0]) selectConversation(convs[0].id, false) }).catch(fail)
+    setSetup(false)
+    loadCollection(collectionId).catch(fail)
   }, [collectionId])
 
-  async function selectConversation(id: string, goToAgents = true) {
+  async function selectConversation(id: string) {
     try {
       const conv = await api.conversation(id)
       setConversationId(id)
+      setSetup(false)
       setConversations((cs) => cs.map((c) => (c.id === id ? { ...c, ...conv, messages: undefined } : c)))
       setMessages(conv.messages)
       const last = [...conv.messages].reverse().find((m) => m.role === 'assistant')
       setSelectedMessageId(last?.id ?? null)
-      if (goToAgents) setPage('agents')
     } catch (e) {
       fail(e)
     }
@@ -160,6 +164,7 @@ export default function App() {
   }
 
   // ---- chats
+  // A new chat starts on the knowledge-selection step; the chat itself opens once that is confirmed.
   async function newConversation() {
     if (!collectionId) return
     try {
@@ -169,9 +174,14 @@ export default function App() {
       setConversationId(conv.id)
       setMessages([])
       setSelectedMessageId(null)
+      setSourcesOpen(false)
       setPage('agents')
-      setAgentsTab('knowledge')
+      setSetup(true)
     } catch (e) { fail(e) }
+  }
+  async function startChat(title: string, folder_ids: string[], document_ids: string[]) {
+    await patchConversation({ title, folder_ids, document_ids })
+    setSetup(false)
   }
   async function deleteConversation(id: string) {
     try {
@@ -225,7 +235,7 @@ export default function App() {
 
   function openCitation(message: Message, n: number) {
     setSelectedMessageId(message.id)
-    setAgentsTab('sources')
+    setSourcesOpen(true)
     setFlashN(n)
     setTimeout(() => setFlashN(null), 1500)
     const source = message.sources.find((s) => s.n === n)
@@ -241,73 +251,69 @@ export default function App() {
     ? `${conversation.folder_ids?.length ?? 0} folder${conversation.folder_ids?.length === 1 ? '' : 's'}, ${conversation.document_ids?.length ?? 0} doc${conversation.document_ids?.length === 1 ? '' : 's'}`
     : 'whole garden'
 
+  const chatPanel = (
+    <ChatPanel
+      conversation={conversation} messages={messages} busy={busy} settings={settings} facets={facets} health={health} models={models}
+      selectedMessageId={selectedMessageId} scopeLabel={scopeLabel}
+      onAsk={sendQuestion} onStop={() => abort.current?.abort()}
+      onSelectMessage={(id) => { setSelectedMessageId(id); setSourcesOpen(true) }}
+      onCite={openCitation} onFeedback={feedback} onSettings={updateSettings} onNewChat={newConversation} onRename={(title) => patchConversation({ title })}
+      onKnowledge={() => setSetup(true)} sourcesOpen={sourcesOpen} onToggleSources={() => setSourcesOpen((v) => !v)}
+    />
+  )
+
   return (
     <div className="app">
-      <Nav
+      <TopBar
         page={page} onPage={(pg) => { setPage(pg); if (pg === 'knowledge') setOpenDocId(null) }}
         health={health} collections={collections} collectionId={collectionId}
         onSelectCollection={setCollectionId} onCreateCollection={createCollection} onDeleteCollection={deleteCollection}
-        conversations={conversations} conversationId={conversationId} onSelectConversation={(id) => selectConversation(id)}
-        onNewConversation={newConversation} onDeleteConversation={deleteConversation}
         theme={settings.theme} onTheme={(theme) => updateSettings((s) => ({ ...s, theme }))}
-        onOpenSettings={() => setSettingsOpen(true)} documentCount={documents.length}
+        onOpenSettings={() => setSettingsOpen(true)}
       />
-      <main className="workspace">
-        {page === 'knowledge' && !openDoc && garden && (
-          <KnowledgeHub
-            gardenName={garden.name} folders={folders} documents={documents} activeFolderId={activeFolderId}
-            onSelectFolder={setActiveFolderId} onOpenDocument={setOpenDocId}
-            onUploadFiles={(files) => setUpload({ files, folderId: activeFolderId })} onUploadClick={() => setUpload({ files: [], folderId: activeFolderId })}
-            onNewFolder={(parentId) => setFolderDialog({ folder: null, parentId })} onEditFolder={(folder) => setFolderDialog({ folder, parentId: folder.parent_id })}
-            onDeleteFolder={deleteFolder}
-          />
+      <main className="main">
+        {page === 'home' && (
+          <Home gardenName={garden?.name ?? null} documents={documents.length} folders={folders.length} chats={conversations.length}
+            onKnowledge={() => { setOpenDocId(null); setPage('knowledge') }} onAgents={() => setPage('agents')} />
         )}
-        {page === 'knowledge' && !garden && <div className="empty"><h3>Create a knowledge garden</h3><div>Use the ＋ next to "Knowledge garden" on the left. A garden is one index; folders organise it.</div></div>}
+        {page === 'knowledge' && !openDoc && garden && (
+          <section className="workspace">
+            <KnowledgeHub
+              gardenName={garden.name} folders={folders} documents={documents} activeFolderId={activeFolderId}
+              onSelectFolder={setActiveFolderId} onOpenDocument={setOpenDocId}
+              onUploadFiles={(files) => setUpload({ files, folderId: activeFolderId })} onUploadClick={() => setUpload({ files: [], folderId: activeFolderId })}
+              onNewFolder={(parentId) => setFolderDialog({ folder: null, parentId })} onEditFolder={(folder) => setFolderDialog({ folder, parentId: folder.parent_id })}
+              onDeleteFolder={deleteFolder}
+            />
+          </section>
+        )}
+        {page === 'knowledge' && !garden && <div className="empty"><h3>Create a knowledge garden</h3><div>Use the ＋ next to "Garden" at the top. A garden is one index; folders organise it.</div></div>}
         {page === 'knowledge' && openDoc && (
-          <DocumentView
-            doc={openDoc} folders={folders} onBack={() => setOpenDocId(null)}
-            onSaved={(d) => { setDocuments(documents.map((x) => (x.id === d.id ? d : x))); notify('Metadata saved') }}
-            onDelete={deleteDocument} onView={setViewer} onMove={moveDocument} onError={(m) => notify(m, true)} onFacetsChanged={() => collectionId && loadFacets(collectionId)}
-          />
+          <section className="workspace">
+            <DocumentView
+              doc={openDoc} folders={folders} onBack={() => setOpenDocId(null)}
+              onSaved={(d) => { setDocuments(documents.map((x) => (x.id === d.id ? d : x))); notify('Metadata saved') }}
+              onDelete={deleteDocument} onView={setViewer} onMove={moveDocument} onError={(m) => notify(m, true)} onFacetsChanged={() => collectionId && loadFacets(collectionId)}
+            />
+          </section>
         )}
         {page === 'agents' && (
-          <>
-            <div className="ws-head">
-              <div>
-                <h2>RAG Agents</h2>
-                <div className="crumbs">{conversation ? <>chat <b>{conversation.title}</b> · <span className="mono">{conversation.id}</span></> : 'Pick a chat on the left or start a new one'}</div>
-              </div>
-            </div>
-            {conversation && (
-              <>
-                <div className="tabs">
-                  <button className={agentsTab === 'knowledge' ? 'on' : ''} onClick={() => setAgentsTab('knowledge')}>Knowledge for this chat</button>
-                  <button className={agentsTab === 'sources' ? 'on' : ''} onClick={() => setAgentsTab('sources')}>Sources &amp; trace</button>
-                </div>
-                {agentsTab === 'knowledge' ? (
-                  <div className="ws-body">
-                    <div className="card">
-                      <h3>What this agent may read</h3>
-                      <div className="small muted" style={{ marginBottom: 8 }}>Tick whole folders (their sub-folders follow) or single documents. The selection is saved on the chat and applied to every question; the filter chips under the composer narrow it further by metadata.</div>
-                      <KnowledgePicker conversation={conversation} folders={folders} documents={documents} onChange={(folder_ids, document_ids) => patchConversation({ folder_ids, document_ids })} />
-                    </div>
-                  </div>
-                ) : (
-                  <SourcesPanel message={selectedMessage} flashN={flashN} documents={documents} onView={setViewer} />
-                )}
-              </>
+          <div className={`agents ${sourcesOpen && conversation && !setup ? 'with-side' : ''}`}>
+            <AgentRail conversations={conversations} conversationId={conversationId} onSelect={selectConversation} onNew={newConversation} onDelete={deleteConversation} />
+            {conversation && setup ? (
+              <AgentSetup key={conversation.id} conversation={conversation} folders={folders} documents={documents} onStart={startChat}
+                onCancel={messages.length ? () => setSetup(false) : null} />
+            ) : chatPanel}
+            {sourcesOpen && conversation && !setup && (
+              <aside className="side">
+                <div className="row" style={{ padding: '12px 14px 0' }}><b className="grow">Sources &amp; trace</b><button className="icon-btn" onClick={() => setSourcesOpen(false)}>✕</button></div>
+                <SourcesPanel message={selectedMessage} flashN={flashN} documents={documents} onView={setViewer} />
+              </aside>
             )}
-          </>
+          </div>
         )}
-        {page === 'eval' && collectionId && <EvalView collectionId={collectionId} settings={settings} onError={(m) => notify(m, true)} />}
+        {page === 'eval' && collectionId && <section className="workspace"><EvalView collectionId={collectionId} settings={settings} onError={(m) => notify(m, true)} /></section>}
       </main>
-      <ChatPanel
-        conversation={conversation} messages={messages} busy={busy} settings={settings} facets={facets} health={health} models={models}
-        selectedMessageId={selectedMessageId} scopeLabel={scopeLabel}
-        onAsk={sendQuestion} onStop={() => abort.current?.abort()}
-        onSelectMessage={(id) => { setSelectedMessageId(id); if (page === 'agents') setAgentsTab('sources') }}
-        onCite={openCitation} onFeedback={feedback} onSettings={updateSettings} onNewChat={newConversation} onRename={(title) => patchConversation({ title })}
-      />
       {upload && <UploadDialog health={health} folders={folders} initialFolderId={upload.folderId} initialFiles={upload.files} onClose={() => setUpload(null)} onUpload={doUpload} />}
       {folderDialog && <FolderDialog folders={folders} folder={folderDialog.folder} parentId={folderDialog.parentId} onClose={() => setFolderDialog(null)} onSave={saveFolder} />}
       {viewer && <DocViewer target={viewer} onClose={() => setViewer(null)} />}
