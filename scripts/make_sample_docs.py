@@ -153,7 +153,7 @@ def scanned_memo_pdf(path: Path) -> None:
     lines = ["FACILITIES MEMO", "", "The Bengaluru office will be closed on 26 January 2027", "for Republic Day.", "",
              "The basement parking will be repainted from 3 to 5 February 2027.", "Please use the Tower B parking during those days.", "",
              "Contact the facilities desk at extension 4420."]
-    image = Image.new("RGB", (1240, 900), "white")
+    image = Image.new("RGB", (1600, 900), "white")
     draw = ImageDraw.Draw(image)
     try:
         font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 36)
@@ -168,7 +168,7 @@ def scanned_memo_pdf(path: Path) -> None:
     from reportlab.pdfgen import canvas
 
     c = canvas.Canvas(str(path), pagesize=A4)
-    c.drawImage(str(png), 20 * mm, 120 * mm, width=170 * mm, height=123 * mm)
+    c.drawImage(str(png), 15 * mm, 140 * mm, width=180 * mm, height=101 * mm)
     c.save()
     png.unlink()
 

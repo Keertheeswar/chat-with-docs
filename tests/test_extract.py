@@ -37,6 +37,7 @@ def test_pdf_pages_and_paragraphs(tmp_path: Path):
     path = tmp_path / "doc.pdf"
     c = canvas.Canvas(str(path), pagesize=A4)
     c.setTitle("Security policy")
+    c.drawString(72, 820, "1. Passwords")
     c.drawString(72, 800, "Passwords must have at least 12 characters.")
     c.drawString(72, 780, "They rotate every 90 days.")
     c.showPage()
@@ -44,8 +45,8 @@ def test_pdf_pages_and_paragraphs(tmp_path: Path):
     c.save()
     result = extract(path, ocr=False)
     assert result.pages == 2 and result.title == "Security policy"
-    assert [b.page for b in result.blocks] == [1, 2]
-    assert "12 characters" in result.blocks[0].text and "90 days" in result.blocks[0].text
+    assert [(b.page, b.kind, b.section) for b in result.blocks] == [(1, "heading", "1. Passwords"), (1, "paragraph", "1. Passwords"), (2, "paragraph", "1. Passwords")]
+    assert "12 characters" in result.blocks[1].text and "90 days" in result.blocks[1].text
 
 
 def test_image_only_pdf_without_ocr_warns(tmp_path: Path):

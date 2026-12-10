@@ -16,8 +16,9 @@ from .chunking import Block
 
 log = logging.getLogger(__name__)
 
-MIN_TEXT_CHARS_PER_PAGE = 20  # below this a PDF page is treated as an image and sent to OCR
 _MD_HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
+# PDF text has no structure; a short line such as "2. Leave" or "ANNEX A" above a paragraph is treated as a heading
+_PDF_HEADING = re.compile(r"^(?:\d+(?:\.\d+)*\.?\s+[A-Z][^.]{1,70}|[A-Z][A-Z0-9 \-()]{3,70})$")
 _MD_TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$")
 
 
@@ -188,58 +189,87 @@ def extract_pdf(path: Path, *, ocr: bool = True) -> Extracted:
         raise ExtractionError(f"not a readable PDF: {exc}") from exc
     with pdf:
         title = (pdf.metadata or {}).get("Title") or ""
+        title = "" if title.strip().lower() in ("untitled", "") else title
+        section = ""
         for number, page in enumerate(pdf.pages, start=1):
-            tables = [table_to_markdown(t) for t in (page.extract_tables() or [])]
-            text = page.extract_text() or ""
-            if len(text.strip()) < MIN_TEXT_CHARS_PER_PAGE and not tables:
+            items = _page_items(page)
+            if not any(kind == "line" for _, kind, _ in items) and not any(kind == "table" for _, kind, _ in items):
                 ocr_text = _ocr_page(page) if ocr else None
                 if ocr_text:
                     ocr_pages.append(number)
-                    blocks.extend(_paragraphs(ocr_text, number, ocr=True))
+                    new_blocks, section = _paragraphs(ocr_text, number, section, ocr=True)
+                    blocks.extend(new_blocks)
                 elif ocr_text is None and ocr:
                     warnings.append(f"page {number} has no text layer and OCR is not installed (pip install 'chat-with-docs[ocr]')")
                 continue
-            for table in tables:
-                if table:
-                    blocks.append(Block(table, number, "", "table"))
-            text = _strip_table_lines(text, page)
-            blocks.extend(_paragraphs(text, number))
+            text_lines: list[str] = []
+            for _top, kind, payload in items:
+                if kind == "table":
+                    new_blocks, section = _paragraphs("\n".join(text_lines), number, section)
+                    blocks.extend(new_blocks)
+                    text_lines = []
+                    blocks.append(Block(payload, number, section, "table"))
+                else:
+                    text_lines.append(payload)
+            new_blocks, section = _paragraphs("\n".join(text_lines), number, section)
+            blocks.extend(new_blocks)
     if not title:
         first = next((b.text for b in blocks if b.kind != "table"), "")
         title = first.splitlines()[0][:120] if first else path.stem
     return Extracted(title=title, blocks=blocks, pages=len(pdf.pages) if pdf.pages is not None else None, ocr_pages=ocr_pages, warnings=warnings)
 
 
-def _paragraphs(text: str, page: int, *, ocr: bool = False) -> list[Block]:
-    """Split page text into paragraphs on blank lines; join the hard-wrapped lines inside a paragraph."""
-    out = []
-    for para in re.split(r"\n\s*\n", text):
-        joined = " ".join(line.strip() for line in para.splitlines() if line.strip())
+def _paragraphs(text: str, page: int, section: str = "", *, ocr: bool = False) -> tuple[list[Block], str]:
+    """Split page text into paragraphs on blank lines and heading-looking lines; returns the blocks and the last section."""
+    out: list[Block] = []
+    lines: list[str] = []
+
+    def flush() -> None:
+        joined = " ".join(lines)
         if joined:
-            out.append(Block(joined, page, "", "paragraph", ocr))
-    return out
+            out.append(Block(joined, page, section, "paragraph", ocr))
+        lines.clear()
+
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            flush()
+        elif _PDF_HEADING.match(line) and len(line) < 80:
+            flush()
+            section = line
+            out.append(Block(line, page, section, "heading", ocr))
+        else:
+            lines.append(line)
+    flush()
+    return out, section
 
 
-def _strip_table_lines(text: str, page) -> str:
-    """Remove the lines that belong to extracted tables so their content is not indexed twice."""
-    try:
-        table_words = set()
-        for t in page.find_tables():
-            for row in t.extract() or []:
-                for cell in row:
-                    if cell and cell.strip():
-                        table_words.add(cell.strip())
-    except Exception:  # pragma: no cover - pdfplumber internals
-        return text
-    if not table_words:
-        return text
-    kept = []
-    for line in text.splitlines():
-        parts = [p for p in re.split(r"\s{2,}", line.strip()) if p]
-        if parts and all(p in table_words for p in parts):
+def _page_items(page) -> list[tuple[float, str, str]]:
+    """Text lines and tables of a page in reading order: (top, "line"|"table", text).
+
+    Lines that fall inside a table's box are dropped so table content is indexed once, as Markdown. A vertical gap
+    larger than 1.5 line heights becomes an empty line, which ``_paragraphs`` treats as a paragraph break.
+    """
+    items: list[tuple[float, str, str]] = []
+    boxes = []
+    for table in page.find_tables():
+        md = table_to_markdown(table.extract() or [])
+        if md:
+            items.append((table.bbox[1], "table", md))
+            boxes.append(table.bbox)
+    lines = page.extract_text_lines(return_chars=False) if hasattr(page, "extract_text_lines") else []
+    if not lines and (page.extract_text() or "").strip():  # very old pdfplumber: no positions, keep the plain text
+        return items + [(0.0, "line", line) for line in (page.extract_text() or "").splitlines()]
+    previous_bottom: float | None = None
+    for line in lines:
+        x0, top, x1, bottom = line["x0"], line["top"], line["x1"], line["bottom"]
+        if any(bx0 <= (x0 + x1) / 2 <= bx1 and btop <= (top + bottom) / 2 <= bbottom for bx0, btop, bx1, bbottom in boxes):
             continue
-        kept.append(line)
-    return "\n".join(kept)
+        if previous_bottom is not None and top - previous_bottom > 1.5 * (bottom - top):
+            items.append((top - 0.01, "line", ""))
+        items.append((top, "line", line["text"]))
+        previous_bottom = bottom
+    return sorted(items, key=lambda i: i[0])
 
 
 _ocr_engine = None
