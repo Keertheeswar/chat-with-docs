@@ -1,0 +1,204 @@
+"""SQLite persistence: collections, documents, chunks (the source of truth for text), conversations, messages, eval runs.
+
+Vectors live in the vector store; everything else is here so it can be queried, listed and exported with plain SQL.
+All statements are parameterised. Rows are returned as dicts so the API layer never touches sqlite3 objects.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS collections (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, embedding_model TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS documents (
+    id TEXT PRIMARY KEY, collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+    filename TEXT NOT NULL, title TEXT NOT NULL, content_type TEXT NOT NULL, size_bytes INTEGER NOT NULL,
+    strategy TEXT NOT NULL, chunk_size INTEGER NOT NULL, overlap INTEGER NOT NULL, pii_masked INTEGER NOT NULL,
+    pii_counts TEXT NOT NULL DEFAULT '{}', metadata TEXT NOT NULL DEFAULT '{}', pages INTEGER, ocr_pages TEXT NOT NULL DEFAULT '[]',
+    chunk_count INTEGER NOT NULL DEFAULT 0, flagged_chunks INTEGER NOT NULL DEFAULT 0, warnings TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS chunks (
+    id TEXT PRIMARY KEY, document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    collection_id TEXT NOT NULL, ordinal INTEGER NOT NULL, page INTEGER, section TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'text', ocr INTEGER NOT NULL DEFAULT 0, flagged INTEGER NOT NULL DEFAULT 0,
+    text TEXT NOT NULL, embed_text TEXT NOT NULL, token_estimate INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS chunks_by_collection ON chunks(collection_id);
+CREATE INDEX IF NOT EXISTS chunks_by_document ON chunks(document_id, ordinal);
+CREATE TABLE IF NOT EXISTS conversations (
+    id TEXT PRIMARY KEY, collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+    title TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS messages (
+    id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    role TEXT NOT NULL, content TEXT NOT NULL, sources TEXT NOT NULL DEFAULT '[]', trace TEXT NOT NULL DEFAULT '{}',
+    settings TEXT NOT NULL DEFAULT '{}', feedback INTEGER, created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS messages_by_conversation ON messages(conversation_id, created_at);
+CREATE TABLE IF NOT EXISTS eval_runs (
+    id TEXT PRIMARY KEY, collection_id TEXT NOT NULL, golden_name TEXT NOT NULL, settings TEXT NOT NULL,
+    metrics TEXT NOT NULL, results TEXT NOT NULL, created_at TEXT NOT NULL);
+"""
+
+JSON_COLUMNS = {"pii_counts", "metadata", "ocr_pages", "warnings", "sources", "trace", "settings", "metrics", "results"}
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class Database:
+    """One connection, one lock: SQLite serialises writers anyway, and the app is a single process."""
+
+    def __init__(self, path: Path | str) -> None:
+        self.path = str(path)
+        if self.path != ":memory:":
+            Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+        self._conn = sqlite3.connect(self.path, check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA foreign_keys = ON")
+        self._conn.execute("PRAGMA journal_mode = WAL")
+        self._conn.executescript(SCHEMA)
+        self._lock = threading.RLock()
+
+    def close(self) -> None:
+        self._conn.close()
+
+    # ------------------------------------------------------------------ generic helpers
+
+    def execute(self, sql: str, params: tuple | list = ()) -> None:
+        with self._lock:
+            self._conn.execute(sql, params)
+            self._conn.commit()
+
+    def executemany(self, sql: str, rows: list[tuple]) -> None:
+        with self._lock:
+            self._conn.executemany(sql, rows)
+            self._conn.commit()
+
+    def query(self, sql: str, params: tuple | list = ()) -> list[dict]:
+        with self._lock:
+            return [self._decode(dict(r)) for r in self._conn.execute(sql, params).fetchall()]
+
+    def one(self, sql: str, params: tuple | list = ()) -> dict | None:
+        rows = self.query(sql, params)
+        return rows[0] if rows else None
+
+    @staticmethod
+    def _decode(row: dict) -> dict:
+        for col in JSON_COLUMNS & row.keys():
+            if isinstance(row[col], str):
+                row[col] = json.loads(row[col])
+        for col in ("pii_masked", "ocr", "flagged"):
+            if col in row and row[col] is not None:
+                row[col] = bool(row[col])
+        return row
+
+    # ------------------------------------------------------------------ collections
+
+    def create_collection(self, id: str, name: str, embedding_model: str) -> dict:
+        self.execute("INSERT INTO collections VALUES (?,?,?,?)", (id, name, embedding_model, now_iso()))
+        return self.get_collection(id)  # type: ignore[return-value]
+
+    def get_collection(self, id: str) -> dict | None:
+        return self.one("SELECT * FROM collections WHERE id = ?", (id,))
+
+    def list_collections(self) -> list[dict]:
+        return self.query(
+            "SELECT c.*, (SELECT COUNT(*) FROM documents d WHERE d.collection_id = c.id) AS document_count, "
+            "(SELECT COUNT(*) FROM chunks k WHERE k.collection_id = c.id) AS chunk_count FROM collections c ORDER BY created_at"
+        )
+
+    def delete_collection(self, id: str) -> None:
+        self.execute("DELETE FROM collections WHERE id = ?", (id,))
+
+    # ------------------------------------------------------------------ documents and chunks
+
+    def insert_document(self, row: dict) -> None:
+        cols = list(row)
+        values = [json.dumps(row[c]) if c in JSON_COLUMNS else row[c] for c in cols]
+        self.execute(f"INSERT INTO documents ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", values)
+
+    def update_document(self, id: str, **fields: object) -> None:
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        values = [json.dumps(v) if k in JSON_COLUMNS else v for k, v in fields.items()]
+        self.execute(f"UPDATE documents SET {sets} WHERE id = ?", [*values, id])
+
+    def get_document(self, id: str) -> dict | None:
+        return self.one("SELECT * FROM documents WHERE id = ?", (id,))
+
+    def list_documents(self, collection_id: str) -> list[dict]:
+        return self.query("SELECT * FROM documents WHERE collection_id = ? ORDER BY created_at", (collection_id,))
+
+    def delete_document(self, id: str) -> None:
+        self.execute("DELETE FROM documents WHERE id = ?", (id,))
+
+    def insert_chunks(self, rows: list[tuple]) -> None:
+        self.executemany("INSERT INTO chunks VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+
+    def chunks_for_document(self, document_id: str) -> list[dict]:
+        return self.query("SELECT * FROM chunks WHERE document_id = ? ORDER BY ordinal", (document_id,))
+
+    def chunks_for_collection(self, collection_id: str) -> list[dict]:
+        return self.query("SELECT * FROM chunks WHERE collection_id = ? ORDER BY document_id, ordinal", (collection_id,))
+
+    def chunks_by_ids(self, ids: list[str]) -> dict[str, dict]:
+        if not ids:
+            return {}
+        rows = self.query(f"SELECT * FROM chunks WHERE id IN ({', '.join('?' * len(ids))})", ids)
+        return {r["id"]: r for r in rows}
+
+    def chunk_ids_for_document(self, document_id: str) -> list[str]:
+        return [r["id"] for r in self.query("SELECT id FROM chunks WHERE document_id = ?", (document_id,))]
+
+    # ------------------------------------------------------------------ conversations and messages
+
+    def create_conversation(self, id: str, collection_id: str, title: str) -> dict:
+        ts = now_iso()
+        self.execute("INSERT INTO conversations VALUES (?,?,?,?,?)", (id, collection_id, title, ts, ts))
+        return self.get_conversation(id)  # type: ignore[return-value]
+
+    def get_conversation(self, id: str) -> dict | None:
+        return self.one("SELECT * FROM conversations WHERE id = ?", (id,))
+
+    def list_conversations(self, collection_id: str) -> list[dict]:
+        return self.query(
+            "SELECT c.*, (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) AS message_count "
+            "FROM conversations c WHERE collection_id = ? ORDER BY updated_at DESC",
+            (collection_id,),
+        )
+
+    def delete_conversation(self, id: str) -> None:
+        self.execute("DELETE FROM conversations WHERE id = ?", (id,))
+
+    def add_message(self, id: str, conversation_id: str, role: str, content: str, *, sources=None, trace=None, settings=None) -> dict:
+        ts = now_iso()
+        self.execute(
+            "INSERT INTO messages (id, conversation_id, role, content, sources, trace, settings, created_at) VALUES (?,?,?,?,?,?,?,?)",
+            (id, conversation_id, role, content, json.dumps(sources or []), json.dumps(trace or {}), json.dumps(settings or {}), ts),
+        )
+        self.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (ts, conversation_id))
+        return self.one("SELECT * FROM messages WHERE id = ?", (id,))  # type: ignore[return-value]
+
+    def list_messages(self, conversation_id: str) -> list[dict]:
+        return self.query("SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at, rowid", (conversation_id,))
+
+    def set_feedback(self, message_id: str, feedback: int | None) -> None:
+        self.execute("UPDATE messages SET feedback = ? WHERE id = ?", (feedback, message_id))
+
+    # ------------------------------------------------------------------ evaluation runs
+
+    def add_eval_run(self, id: str, collection_id: str, golden_name: str, settings: dict, metrics: dict, results: list) -> dict:
+        self.execute(
+            "INSERT INTO eval_runs VALUES (?,?,?,?,?,?,?)",
+            (id, collection_id, golden_name, json.dumps(settings), json.dumps(metrics), json.dumps(results), now_iso()),
+        )
+        return self.one("SELECT * FROM eval_runs WHERE id = ?", (id,))  # type: ignore[return-value]
+
+    def list_eval_runs(self, collection_id: str) -> list[dict]:
+        return self.query("SELECT id, collection_id, golden_name, settings, metrics, created_at FROM eval_runs WHERE collection_id = ? ORDER BY created_at DESC", (collection_id,))
+
+    def get_eval_run(self, id: str) -> dict | None:
+        return self.one("SELECT * FROM eval_runs WHERE id = ?", (id,))

@@ -1,0 +1,148 @@
+"""Hybrid retrieval: BM25 keyword search plus vector similarity, fused with reciprocal rank fusion (RRF).
+
+Why both: embeddings find paraphrases ("time off" ~ "leave") but blur exact tokens such as product codes, amounts
+and names; BM25 is the opposite. RRF merges the two ranked lists without having to calibrate their scores against
+each other, which is why it is the default in most production RAG stacks. The mode switch (vector / keyword /
+hybrid) exists so the evaluation can show the difference on the same golden set.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from rank_bm25 import BM25Plus
+
+from .db import Database
+from .embeddings import Embedder
+from .store import VectorStore
+
+MODES = ("hybrid", "vector", "keyword")
+_TOKEN = re.compile(r"[a-z0-9]+(?:[.\-'][a-z0-9]+)*")
+_STOPWORDS = frozenset("a an and are as at be by for from has have if in is it its of on or that the this to was were will with".split())
+
+
+def tokenize(text: str) -> list[str]:
+    """Lower-case word tokens, a few stopwords removed; dotted and hyphenated codes (v2.1, AB-123) stay whole."""
+    return [t for t in _TOKEN.findall(text.lower()) if t not in _STOPWORDS]
+
+
+@dataclass(frozen=True)
+class RetrievalSettings:
+    mode: str = "hybrid"
+    top_k: int = 5  # chunks handed to the model; more = more recall, more latency, more noise
+    candidates: int = 20  # depth of each ranked list before fusion
+    rrf_k: int = 60  # standard RRF constant; higher flattens the difference between rank 1 and rank 10
+    document_ids: tuple[str, ...] | None = None  # scope: only these documents (metadata filter resolved upstream)
+
+    def __post_init__(self) -> None:
+        if self.mode not in MODES:
+            raise ValueError(f"mode must be one of {MODES}")
+        if not 1 <= self.top_k <= 20:
+            raise ValueError("top_k must be between 1 and 20")
+
+    def public(self) -> dict:
+        return {"mode": self.mode, "top_k": self.top_k, "candidates": self.candidates, "rrf_k": self.rrf_k, "document_ids": list(self.document_ids or [])}
+
+
+@dataclass
+class Retrieved:
+    chunk: dict  # the chunk row from the database
+    score: float  # fused score (RRF) or the single-list score
+    vector_rank: int | None = None
+    keyword_rank: int | None = None
+    similarity: float | None = None  # cosine similarity when the vector list saw it
+    bm25: float | None = None
+
+    @property
+    def why(self) -> str:
+        parts = []
+        if self.vector_rank is not None:
+            parts.append(f"vector #{self.vector_rank} (cos {self.similarity:.2f})")
+        if self.keyword_rank is not None:
+            parts.append(f"keyword #{self.keyword_rank} (bm25 {self.bm25:.1f})")
+        return ", ".join(parts)
+
+
+@dataclass
+class KeywordIndex:
+    """BM25 over one collection's chunks, rebuilt from SQLite whenever the collection changes.
+
+    BM25+ rather than classic Okapi: Okapi's IDF is log((N - n + 0.5) / (n + 0.5)), which is zero or negative for a
+    term that appears in half the chunks, so a two-chunk document would return nothing for its own words. BM25+ uses
+    log((N + 1) / n), always positive, and adds a small constant so long chunks are not over-penalised.
+    """
+
+    ids: list[str] = field(default_factory=list)
+    vocab: list[frozenset[str]] = field(default_factory=list)  # tokens per chunk: BM25+ scores every chunk, we keep only real matches
+    _bm25: BM25Plus | None = None
+
+    @classmethod
+    def build(cls, chunks: list[dict]) -> KeywordIndex:
+        corpus = [tokenize(c["embed_text"]) for c in chunks]
+        index = cls(ids=[c["id"] for c in chunks], vocab=[frozenset(t) for t in corpus])
+        index._bm25 = BM25Plus(corpus) if corpus else None
+        return index
+
+    def search(self, query: str, top_k: int, allowed: set[str] | None = None) -> list[tuple[str, float]]:
+        if self._bm25 is None:
+            return []
+        terms = tokenize(query)
+        scores = self._bm25.get_scores(terms)
+        ranked = sorted(((self.ids[i], float(s)) for i, s in enumerate(scores) if any(t in self.vocab[i] for t in terms)), key=lambda x: -x[1])
+        if allowed is not None:
+            ranked = [r for r in ranked if r[0] in allowed]
+        return ranked[:top_k]
+
+
+class Retriever:
+    def __init__(self, db: Database, store: VectorStore, embedder: Embedder) -> None:
+        self.db, self.store, self.embedder = db, store, embedder
+        self._keyword: dict[str, KeywordIndex] = {}
+
+    def invalidate(self, collection_id: str) -> None:
+        self._keyword.pop(collection_id, None)
+
+    def keyword_index(self, collection_id: str) -> KeywordIndex:
+        if collection_id not in self._keyword:
+            self._keyword[collection_id] = KeywordIndex.build(self.db.chunks_for_collection(collection_id))
+        return self._keyword[collection_id]
+
+    def search(self, collection_id: str, query: str, settings: RetrievalSettings) -> list[Retrieved]:
+        doc_ids = list(settings.document_ids) if settings.document_ids is not None else None
+        allowed = None
+        if doc_ids is not None:
+            allowed = {c["id"] for c in self.db.chunks_for_collection(collection_id) if c["document_id"] in doc_ids}
+
+        vector_hits = []
+        if settings.mode in ("hybrid", "vector"):
+            [embedding] = self.embedder.embed([query])
+            vector_hits = self.store.query(collection_id, embedding, settings.candidates, doc_ids)
+        keyword_hits = []
+        if settings.mode in ("hybrid", "keyword"):
+            keyword_hits = self.keyword_index(collection_id).search(query, settings.candidates, allowed)
+
+        fused: dict[str, Retrieved] = {}
+
+        def touch(chunk_id: str) -> Retrieved:
+            if chunk_id not in fused:
+                fused[chunk_id] = Retrieved(chunk={"id": chunk_id}, score=0.0)
+            return fused[chunk_id]
+
+        for rank, hit in enumerate(vector_hits, start=1):
+            r = touch(hit.chunk_id)
+            r.vector_rank, r.similarity = rank, hit.similarity
+            r.score += 1.0 / (settings.rrf_k + rank) if settings.mode == "hybrid" else hit.similarity
+        for rank, (chunk_id, score) in enumerate(keyword_hits, start=1):
+            r = touch(chunk_id)
+            r.keyword_rank, r.bm25 = rank, score
+            r.score += 1.0 / (settings.rrf_k + rank) if settings.mode == "hybrid" else score
+
+        ranked = sorted(fused.values(), key=lambda r: -r.score)[: settings.top_k]
+        rows = self.db.chunks_by_ids([r.chunk["id"] for r in ranked])
+        out = []
+        for r in ranked:
+            if r.chunk["id"] in rows:  # a vector hit whose row was deleted is simply skipped
+                r.chunk = rows[r.chunk["id"]]
+                out.append(r)
+        return out

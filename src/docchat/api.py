@@ -1,0 +1,457 @@
+"""HTTP API (FastAPI). Routes are thin: validate, call the library, shape the response.
+
+All state lives in ``AppContext`` so tests build the app with fakes (in-memory store, fake embedder, fake LLM)
+and the production entry point builds it with Chroma and Ollama. Answers stream as server-sent events so the UI
+can show the retrieval stage, the sources and the tokens as they arrive from a CPU model.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import shutil
+import time
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import __version__, observability
+from .answer import AnswerEngine, AskRequest
+from .chunking import STRATEGIES, ChunkingConfig
+from .config import Settings
+from .db import Database
+from .embeddings import Embedder, OpenAIEmbedder
+from .evaluation import GoldenSet, list_golden, load_golden, run_eval, summarise
+from .extract import ocr_available
+from .ids import new_id
+from .ingest import IngestOptions, Ingestor
+from .llm import ChatLLM, LLMError, LLMSettings, OpenAICompatibleLLM, list_ollama_models
+from .metadata import normalise as normalise_metadata
+from .metadata import resolve_filters
+from .retrieval import MODES, RetrievalSettings, Retriever
+from .store import ChromaStore, VectorStore
+
+log = logging.getLogger(__name__)
+GOLDEN_DIR = Path(__file__).resolve().parents[2] / "eval"
+
+
+@dataclass
+class AppContext:
+    settings: Settings
+    db: Database
+    store: VectorStore
+    embedder: Embedder
+    llm: ChatLLM
+    retriever: Retriever
+    ingestor: Ingestor
+    engine: AnswerEngine
+    golden_dir: Path = GOLDEN_DIR
+
+    @classmethod
+    def build(cls, settings: Settings) -> AppContext:
+        settings.data_dir.mkdir(parents=True, exist_ok=True)
+        settings.uploads_path.mkdir(parents=True, exist_ok=True)
+        db = Database(settings.sqlite_path)
+        store = ChromaStore(settings.chroma_path)
+        embedder = OpenAIEmbedder(settings.llm_base_url, settings.llm_api_key, settings.embedding_model, batch_size=settings.embedding_batch_size, timeout=settings.timeout_seconds)
+        llm = OpenAICompatibleLLM(timeout=settings.timeout_seconds)
+        retriever = Retriever(db, store, embedder)
+        return cls(settings, db, store, embedder, llm, retriever, Ingestor(db, store, embedder), AnswerEngine(retriever, llm, settings))
+
+
+# ------------------------------------------------------------------------------------------- request models
+
+
+class CollectionIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
+
+class ConversationIn(BaseModel):
+    title: str = Field(default="", max_length=120)
+
+
+class MetadataIn(BaseModel):
+    metadata: dict
+
+
+class RetrievalIn(BaseModel):
+    mode: str = "hybrid"
+    top_k: int = Field(default=5, ge=1, le=20)
+    document_ids: list[str] | None = None
+    filters: dict | None = None  # {"category": "HR", "tags": ["policy"]}
+
+
+class LLMIn(BaseModel):
+    base_url: str | None = None  # None = server default (Ollama)
+    model: str | None = None
+    temperature: float = Field(default=0.1, ge=0, le=2)
+    top_p: float = Field(default=0.9, gt=0, le=1)
+    top_k: int | None = Field(default=None, ge=1, le=200)
+    max_tokens: int = Field(default=700, ge=50, le=4000)
+
+
+class AskIn(BaseModel):
+    question: str = Field(min_length=1, max_length=4000)
+    retrieval: RetrievalIn = RetrievalIn()
+    llm: LLMIn = LLMIn()
+    mask_pii_in_answer: bool = True
+
+
+class FeedbackIn(BaseModel):
+    feedback: int | None = Field(default=None, ge=-1, le=1)
+
+
+class ModelTestIn(BaseModel):
+    base_url: str
+    model: str
+
+
+class EvalIn(BaseModel):
+    golden: str
+    retrieval: RetrievalIn = RetrievalIn()
+    llm: LLMIn = LLMIn()
+
+
+# ------------------------------------------------------------------------------------------------- helpers
+
+
+def sse(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+def llm_settings(ctx: AppContext, body: LLMIn, api_key: str | None) -> LLMSettings:
+    s = ctx.settings
+    base_url = (body.base_url or s.llm_base_url).strip()
+    using_default = base_url == s.llm_base_url
+    return LLMSettings(
+        base_url=base_url, api_key=(api_key or (s.llm_api_key if using_default else "")), model=(body.model or s.llm_model).strip(),
+        temperature=body.temperature, top_p=body.top_p, top_k=body.top_k, max_tokens=body.max_tokens,
+    )
+
+
+def retrieval_settings(ctx: AppContext, collection_id: str, body: RetrievalIn) -> RetrievalSettings:
+    if body.mode not in MODES:
+        raise HTTPException(422, f"retrieval mode must be one of {MODES}")
+    scope = resolve_filters(ctx.db.list_documents(collection_id), body.filters, body.document_ids)
+    return RetrievalSettings(mode=body.mode, top_k=body.top_k, document_ids=scope)
+
+
+def require_collection(ctx: AppContext, collection_id: str) -> dict:
+    coll = ctx.db.get_collection(collection_id)
+    if coll is None:
+        raise HTTPException(404, "collection not found")
+    return coll
+
+
+def create_app(ctx: AppContext, frontend_dist: Path | None = None) -> FastAPI:
+    app = FastAPI(title="Chat with your documents", version=__version__)
+    app.add_middleware(CORSMiddleware, allow_origins=list(ctx.settings.cors_origins), allow_methods=["*"], allow_headers=["*"])
+
+    def get_ctx() -> AppContext:
+        return ctx
+
+    @app.middleware("http")
+    async def request_context(request: Request, call_next):
+        request_id = request.headers.get("x-request-id") or new_id("req")
+        token = observability.request_id_var.set(request_id)
+        started = time.perf_counter()
+        try:
+            response = await call_next(request)
+        finally:
+            observability.request_id_var.reset(token)
+        route = request.scope.get("route")
+        path = getattr(route, "path", request.url.path)
+        observability.HTTP_REQUESTS.labels(path, request.method, response.status_code).inc()
+        observability.HTTP_LATENCY.labels(path).observe(time.perf_counter() - started)
+        response.headers["x-request-id"] = request_id
+        return response
+
+    # ------------------------------------------------------------------ health, models, metrics
+
+    @app.get("/api/health")
+    def health(ctx: AppContext = Depends(get_ctx)):
+        s = ctx.settings
+        models = list_ollama_models(s.llm_base_url)
+        return {
+            "status": "ok", "version": __version__, "llm_base_url": s.llm_base_url, "llm_model": s.llm_model, "embedding_model": s.embedding_model,
+            "ollama_reachable": bool(models), "ocr_available": ocr_available(), "strategies": list(STRATEGIES), "retrieval_modes": list(MODES),
+            "defaults": {"context_budget_chars": s.context_budget_chars, "min_relevance": s.min_relevance, "history_turns": s.history_turns, "max_upload_mb": s.max_upload_mb},
+        }
+
+    @app.get("/api/models")
+    def models(ctx: AppContext = Depends(get_ctx)):
+        return {"default": {"base_url": ctx.settings.llm_base_url, "model": ctx.settings.llm_model}, "ollama": list_ollama_models(ctx.settings.llm_base_url)}
+
+    @app.post("/api/models/test")
+    def test_model(body: ModelTestIn, ctx: AppContext = Depends(get_ctx), x_llm_api_key: str | None = Header(default=None)):
+        settings = llm_settings(ctx, LLMIn(base_url=body.base_url, model=body.model, max_tokens=50), x_llm_api_key)
+        started = time.perf_counter()
+        try:
+            text = ctx.llm.complete([{"role": "user", "content": "Reply with the single word OK."}], settings)
+        except LLMError as exc:
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True, "reply": text.strip()[:80], "seconds": round(time.perf_counter() - started, 1)}
+
+    @app.get("/metrics")
+    def metrics():
+        payload, content_type = observability.metrics_payload()
+        return Response(payload, media_type=content_type)
+
+    # ------------------------------------------------------------------ collections
+
+    @app.get("/api/collections")
+    def list_collections(ctx: AppContext = Depends(get_ctx)):
+        return ctx.db.list_collections()
+
+    @app.post("/api/collections", status_code=201)
+    def create_collection(body: CollectionIn, ctx: AppContext = Depends(get_ctx)):
+        if any(c["name"].lower() == body.name.strip().lower() for c in ctx.db.list_collections()):
+            raise HTTPException(409, "a collection with that name exists")
+        return ctx.db.create_collection(new_id("col"), body.name.strip(), ctx.embedder.model)
+
+    @app.delete("/api/collections/{collection_id}", status_code=204)
+    def delete_collection(collection_id: str, ctx: AppContext = Depends(get_ctx)):
+        require_collection(ctx, collection_id)
+        ctx.store.drop(collection_id)
+        ctx.db.delete_collection(collection_id)
+        ctx.retriever.invalidate(collection_id)
+        shutil.rmtree(ctx.settings.uploads_path / collection_id, ignore_errors=True)
+        return Response(status_code=204)
+
+    # ------------------------------------------------------------------ documents
+
+    @app.get("/api/collections/{collection_id}/documents")
+    def list_documents(collection_id: str, ctx: AppContext = Depends(get_ctx)):
+        require_collection(ctx, collection_id)
+        return ctx.db.list_documents(collection_id)
+
+    @app.post("/api/collections/{collection_id}/documents", status_code=201)
+    async def upload_document(
+        collection_id: str, file: UploadFile = File(...), strategy: str = Form("recursive"), chunk_size: int = Form(1000), overlap: int = Form(150),
+        mask_pii: bool = Form(True), ocr: bool = Form(True), metadata: str = Form("{}"), ctx: AppContext = Depends(get_ctx),
+    ):
+        coll = require_collection(ctx, collection_id)
+        if coll["embedding_model"] != ctx.embedder.model:
+            raise HTTPException(409, f"collection was built with embedding model '{coll['embedding_model']}', server uses '{ctx.embedder.model}'")
+        filename = Path(file.filename or "upload").name
+        suffix = Path(filename).suffix.lower()
+        if suffix not in ctx.settings.allowed_extensions:
+            raise HTTPException(415, f"unsupported file type {suffix!r}; allowed: {', '.join(ctx.settings.allowed_extensions)}")
+        try:
+            chunking = ChunkingConfig(strategy=strategy, chunk_size=chunk_size, overlap=overlap)
+            user_metadata = normalise_metadata(json.loads(metadata or "{}"))
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        document_id = new_id("doc")
+        target_dir = ctx.settings.uploads_path / collection_id
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target = target_dir / f"{document_id}{suffix}"
+        limit = ctx.settings.max_upload_mb * 1024 * 1024
+        written = 0
+        with target.open("wb") as out:
+            while chunk := await file.read(1024 * 1024):
+                written += len(chunk)
+                if written > limit:
+                    out.close()
+                    target.unlink(missing_ok=True)
+                    raise HTTPException(413, f"file larger than {ctx.settings.max_upload_mb} MB")
+                out.write(chunk)
+        options = IngestOptions(chunking=chunking, mask_pii=mask_pii, ocr=ocr, metadata=user_metadata)
+        try:
+            result = ctx.ingestor.ingest(collection_id, target, filename=filename, content_type=file.content_type or "application/octet-stream", options=options, document_id=document_id)
+        except Exception as exc:
+            observability.INGESTED_DOCUMENTS.labels("failed").inc()
+            ctx.db.delete_document(document_id)  # nothing half-ingested stays behind; the reason goes back to the client
+            target.unlink(missing_ok=True)
+            raise HTTPException(422, f"could not ingest {filename}: {exc}") from exc
+        observability.INGESTED_DOCUMENTS.labels("ready").inc()
+        observability.INGESTED_CHUNKS.inc(result.chunk_count)
+        ctx.retriever.invalidate(collection_id)
+        doc = ctx.db.get_document(document_id)
+        return {**doc, "ingest": result.__dict__}
+
+    @app.get("/api/documents/{document_id}")
+    def get_document(document_id: str, ctx: AppContext = Depends(get_ctx)):
+        doc = ctx.db.get_document(document_id)
+        if doc is None:
+            raise HTTPException(404, "document not found")
+        return doc
+
+    @app.get("/api/documents/{document_id}/chunks")
+    def document_chunks(document_id: str, ctx: AppContext = Depends(get_ctx)):
+        if ctx.db.get_document(document_id) is None:
+            raise HTTPException(404, "document not found")
+        return [{k: v for k, v in c.items() if k != "embed_text"} for c in ctx.db.chunks_for_document(document_id)]
+
+    @app.get("/api/documents/{document_id}/file")
+    def document_file(document_id: str, ctx: AppContext = Depends(get_ctx)):
+        doc = ctx.db.get_document(document_id)
+        if doc is None:
+            raise HTTPException(404, "document not found")
+        path = ctx.settings.uploads_path / doc["collection_id"] / f"{document_id}{Path(doc['filename']).suffix.lower()}"
+        if not path.exists():
+            raise HTTPException(404, "file not stored")
+        return FileResponse(path, filename=doc["filename"], media_type=doc["content_type"])
+
+    @app.patch("/api/documents/{document_id}")
+    def update_metadata(document_id: str, body: MetadataIn, ctx: AppContext = Depends(get_ctx)):
+        doc = ctx.db.get_document(document_id)
+        if doc is None:
+            raise HTTPException(404, "document not found")
+        try:
+            metadata = normalise_metadata(body.metadata)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        ctx.db.update_document(document_id, metadata=metadata, title=metadata.get("title") or doc["title"])
+        return ctx.db.get_document(document_id)
+
+    @app.delete("/api/documents/{document_id}", status_code=204)
+    def delete_document(document_id: str, ctx: AppContext = Depends(get_ctx)):
+        doc = ctx.db.get_document(document_id)
+        if doc is None:
+            raise HTTPException(404, "document not found")
+        ctx.ingestor.delete_document(document_id)
+        ctx.retriever.invalidate(doc["collection_id"])
+        (ctx.settings.uploads_path / doc["collection_id"] / f"{document_id}{Path(doc['filename']).suffix.lower()}").unlink(missing_ok=True)
+        return Response(status_code=204)
+
+    # ------------------------------------------------------------------ conversations and questions
+
+    @app.get("/api/collections/{collection_id}/conversations")
+    def list_conversations(collection_id: str, ctx: AppContext = Depends(get_ctx)):
+        require_collection(ctx, collection_id)
+        return ctx.db.list_conversations(collection_id)
+
+    @app.post("/api/collections/{collection_id}/conversations", status_code=201)
+    def create_conversation(collection_id: str, body: ConversationIn, ctx: AppContext = Depends(get_ctx)):
+        require_collection(ctx, collection_id)
+        return ctx.db.create_conversation(new_id("conv"), collection_id, body.title.strip() or "New chat")
+
+    @app.get("/api/conversations/{conversation_id}")
+    def get_conversation(conversation_id: str, ctx: AppContext = Depends(get_ctx)):
+        conv = ctx.db.get_conversation(conversation_id)
+        if conv is None:
+            raise HTTPException(404, "conversation not found")
+        return {**conv, "messages": ctx.db.list_messages(conversation_id)}
+
+    @app.delete("/api/conversations/{conversation_id}", status_code=204)
+    def delete_conversation(conversation_id: str, ctx: AppContext = Depends(get_ctx)):
+        if ctx.db.get_conversation(conversation_id) is None:
+            raise HTTPException(404, "conversation not found")
+        ctx.db.delete_conversation(conversation_id)
+        return Response(status_code=204)
+
+    @app.post("/api/conversations/{conversation_id}/ask")
+    def ask(conversation_id: str, body: AskIn, ctx: AppContext = Depends(get_ctx), x_llm_api_key: str | None = Header(default=None)):
+        conv = ctx.db.get_conversation(conversation_id)
+        if conv is None:
+            raise HTTPException(404, "conversation not found")
+        retrieval = retrieval_settings(ctx, conv["collection_id"], body.retrieval)
+        llm = llm_settings(ctx, body.llm, x_llm_api_key)
+        history = [{"role": m["role"], "content": m["content"]} for m in ctx.db.list_messages(conversation_id)]
+        user_msg = ctx.db.add_message(new_id("msg"), conversation_id, "user", body.question.strip())
+        if conv["title"] == "New chat":
+            ctx.db.execute("UPDATE conversations SET title = ? WHERE id = ?", (body.question.strip()[:60], conversation_id))
+        assistant_id = new_id("msg")
+        request = AskRequest(conv["collection_id"], body.question.strip(), history, retrieval, llm, body.mask_pii_in_answer)
+
+        def stream() -> Iterator[str]:
+            yield sse("start", {"user_message_id": user_msg["id"], "assistant_message_id": assistant_id})
+            try:
+                for event in ctx.engine.ask(request):
+                    if event.type == "done":
+                        trace = event.data["trace"]
+                        for stage, ms in trace["timings_ms"].items():
+                            observability.STAGE_SECONDS.labels(stage).observe(ms / 1000)
+                        observability.ANSWERS.labels("refused" if event.data["refused"] else "answered").inc()
+                        saved = ctx.db.add_message(assistant_id, conversation_id, "assistant", event.data["answer"], sources=event.data["sources"], trace=trace,
+                                                   settings={"retrieval": retrieval.public(), "llm": llm.public()})
+                        log.info("answered conversation=%s refused=%s retrieval_ms=%s generation_ms=%s", conversation_id, event.data["refused"],
+                                 trace["timings_ms"].get("retrieval"), trace["timings_ms"].get("generation"))
+                        yield sse("done", {**event.data, "message": saved})
+                    else:
+                        yield sse(event.type, event.data)
+            except LLMError as exc:
+                observability.ANSWERS.labels("error").inc()
+                log.warning("model error conversation=%s: %s", conversation_id, exc)
+                yield sse("error", {"message": str(exc)})
+            except Exception:
+                observability.ANSWERS.labels("error").inc()
+                log.exception("unexpected error while answering conversation=%s", conversation_id)
+                yield sse("error", {"message": "unexpected error; see server logs with this request id"})
+
+        return StreamingResponse(observability.with_request_id(assistant_id, stream()), media_type="text/event-stream",
+                                 headers={"cache-control": "no-cache", "x-accel-buffering": "no", "x-request-id": assistant_id})
+
+    @app.post("/api/messages/{message_id}/feedback")
+    def feedback(message_id: str, body: FeedbackIn, ctx: AppContext = Depends(get_ctx)):
+        if ctx.db.one("SELECT id FROM messages WHERE id = ?", (message_id,)) is None:
+            raise HTTPException(404, "message not found")
+        ctx.db.set_feedback(message_id, body.feedback)
+        return {"id": message_id, "feedback": body.feedback}
+
+    # ------------------------------------------------------------------ evaluation
+
+    @app.get("/api/golden")
+    def golden_sets(ctx: AppContext = Depends(get_ctx)):
+        return [{"name": g.name, "description": g.description, "questions": len(g.questions), "file": g.path.name if g.path else ""} for g in list_golden(ctx.golden_dir)]
+
+    @app.post("/api/collections/{collection_id}/eval")
+    def evaluate(collection_id: str, body: EvalIn, ctx: AppContext = Depends(get_ctx), x_llm_api_key: str | None = Header(default=None)):
+        require_collection(ctx, collection_id)
+        golden_path = ctx.golden_dir / f"{Path(body.golden).stem}.yaml"
+        if not golden_path.exists():
+            raise HTTPException(404, "golden set not found")
+        golden: GoldenSet = load_golden(golden_path)
+        retrieval = retrieval_settings(ctx, collection_id, body.retrieval)
+        llm = llm_settings(ctx, body.llm, x_llm_api_key)
+        run_id = new_id("eval")
+
+        def stream() -> Iterator[str]:
+            results: list[dict] = []
+            yield sse("start", {"run_id": run_id, "questions": len(golden.questions)})
+            try:
+                for result in run_eval(ctx.engine, collection_id, golden, retrieval, llm):
+                    results.append(result)
+                    yield sse("result", {"index": len(results), "result": result})
+                metrics = summarise(results)
+                settings = {"golden": golden.name, "retrieval": retrieval.public(), "llm": llm.public()}
+                saved = ctx.db.add_eval_run(run_id, collection_id, golden.name, settings, metrics, results)
+                log.info("eval run=%s accuracy=%s", run_id, metrics["accuracy_pct"])
+                yield sse("done", {"run": saved})
+            except LLMError as exc:
+                yield sse("error", {"message": str(exc)})
+
+        return StreamingResponse(observability.with_request_id(run_id, stream()), media_type="text/event-stream",
+                                 headers={"cache-control": "no-cache", "x-accel-buffering": "no", "x-request-id": run_id})
+
+    @app.get("/api/collections/{collection_id}/eval/runs")
+    def eval_runs(collection_id: str, ctx: AppContext = Depends(get_ctx)):
+        return ctx.db.list_eval_runs(collection_id)
+
+    @app.get("/api/eval/runs/{run_id}")
+    def eval_run(run_id: str, ctx: AppContext = Depends(get_ctx)):
+        run = ctx.db.get_eval_run(run_id)
+        if run is None:
+            raise HTTPException(404, "run not found")
+        return run
+
+    # ------------------------------------------------------------------ frontend (single-container deployment)
+
+    if frontend_dist and (frontend_dist / "index.html").exists():
+        app.mount("/assets", StaticFiles(directory=frontend_dist / "assets"), name="assets")
+
+        @app.get("/{path:path}", include_in_schema=False)
+        def spa(path: str):
+            candidate = frontend_dist / path
+            if path and candidate.is_file():
+                return FileResponse(candidate)
+            return FileResponse(frontend_dist / "index.html")
+
+    return app

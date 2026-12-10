@@ -1,0 +1,141 @@
+import json
+from pathlib import Path
+
+from conftest import sse_events, upload
+
+
+def test_health_and_metrics(client):
+    body = client.get("/api/health").json()
+    assert body["status"] == "ok" and "recursive" in body["strategies"] and body["retrieval_modes"] == ["hybrid", "vector", "keyword"]
+    assert b"docchat_http_requests_total" in client.get("/metrics").content
+
+
+def test_collection_crud(client):
+    created = client.post("/api/collections", json={"name": "HR"}).json()
+    assert created["id"].startswith("col_") and created["embedding_model"] == "fake-embed"
+    assert client.post("/api/collections", json={"name": "hr"}).status_code == 409
+    assert [c["name"] for c in client.get("/api/collections").json()] == ["HR"]
+    assert client.delete(f"/api/collections/{created['id']}").status_code == 204
+    assert client.get("/api/collections").json() == []
+    assert client.delete("/api/collections/nope").status_code == 404
+
+
+def test_upload_with_strategy_metadata_and_chunk_view(client, collection, handbook):
+    doc = upload(client, collection["id"], handbook, strategy="section", chunk_size=600, overlap=50, metadata=json.dumps({"category": "HR", "tags": ["policy", "Leave"]}))
+    assert doc["status"] == "ready" and doc["strategy"] == "section" and doc["chunk_size"] == 600
+    assert doc["metadata"] == {"category": "HR", "tags": ["leave", "policy"]} and doc["title"] == "Employee Handbook"
+    assert doc["chunk_count"] == doc["ingest"]["chunk_count"] >= 3
+    chunks = client.get(f"/api/documents/{doc['id']}/chunks").json()
+    assert len(chunks) == doc["chunk_count"] and "embed_text" not in chunks[0]
+    assert {c["section"] for c in chunks} >= {"Leave", "Working hours", "Allowances"}
+    assert any(c["kind"] == "table" for c in chunks)
+    # metadata can be edited after upload
+    patched = client.patch(f"/api/documents/{doc['id']}", json={"metadata": {"category": "People", "tags": "policy", "title": "Handbook v2"}}).json()
+    assert patched["metadata"]["category"] == "People" and patched["title"] == "Handbook v2"
+    assert client.get(f"/api/documents/{doc['id']}/file").status_code == 200
+    assert client.delete(f"/api/documents/{doc['id']}").status_code == 204
+    assert client.get(f"/api/documents/{doc['id']}").status_code == 404
+
+
+def test_upload_rejections(client, collection, tmp_path: Path):
+    bad = tmp_path / "data.xlsx"
+    bad.write_bytes(b"x")
+    with bad.open("rb") as f:
+        assert client.post(f"/api/collections/{collection['id']}/documents", files={"file": (bad.name, f)}).status_code == 415
+    txt = tmp_path / "t.txt"
+    txt.write_text("hello", encoding="utf-8")
+    with txt.open("rb") as f:
+        r = client.post(f"/api/collections/{collection['id']}/documents", files={"file": (txt.name, f)}, data={"strategy": "magic"})
+    assert r.status_code == 422
+    empty = tmp_path / "empty.txt"
+    empty.write_text("   ", encoding="utf-8")
+    with empty.open("rb") as f:
+        r = client.post(f"/api/collections/{collection['id']}/documents", files={"file": (empty.name, f)})
+    assert r.status_code == 422 and "no text" in r.json()["detail"]
+    assert client.get(f"/api/collections/{collection['id']}/documents").json() == []  # a failed upload leaves no document behind
+
+
+def test_ask_streams_and_persists_conversation(client, collection, handbook, fake_llm):
+    upload(client, collection["id"], handbook)
+    conv = client.post(f"/api/collections/{collection['id']}/conversations", json={}).json()
+    assert conv["title"] == "New chat" and conv["id"].startswith("conv_")
+    fake_llm.answer = "Employees accrue 1.5 days per month [1]."
+    body = {"question": "How much leave accrues per month?", "retrieval": {"mode": "hybrid", "top_k": 3}, "llm": {"temperature": 0.2}}
+    response = client.post(f"/api/conversations/{conv['id']}/ask", json=body, headers={"X-LLM-API-Key": "secret-key"})
+    assert response.status_code == 200 and response.headers["content-type"].startswith("text/event-stream")
+    events = sse_events(response.text)
+    names = [e[0] for e in events]
+    assert names[0] == "start" and names[-1] == "done" and "sources" in names and "token" in names
+    done = events[-1][1]
+    assert done["message"]["id"] == events[0][1]["assistant_message_id"] and done["message"]["role"] == "assistant"
+    assert done["message"]["settings"]["llm"]["model"] == "qwen2.5:7b" and "api_key" not in json.dumps(done["message"])
+    assert fake_llm.calls[0][1].api_key == "secret-key"  # the header key was used for the call, but never persisted
+    # history: two messages with ids, conversation renamed from the first question
+    full = client.get(f"/api/conversations/{conv['id']}").json()
+    assert [m["role"] for m in full["messages"]] == ["user", "assistant"] and all(m["id"].startswith("msg_") for m in full["messages"])
+    assert full["title"].startswith("How much leave")
+    assert full["messages"][1]["sources"][0]["cited"] is True and full["messages"][1]["trace"]["timings_ms"]
+    listed = client.get(f"/api/collections/{collection['id']}/conversations").json()
+    assert listed[0]["message_count"] == 2
+    # feedback
+    assert client.post(f"/api/messages/{full['messages'][1]['id']}/feedback", json={"feedback": 1}).json()["feedback"] == 1
+    assert client.get(f"/api/conversations/{conv['id']}").json()["messages"][1]["feedback"] == 1
+    # second turn carries history to the model
+    client.post(f"/api/conversations/{conv['id']}/ask", json={"question": "And what is the maximum leave balance?"})
+    assert len(fake_llm.calls[1][0]) == 4  # system, user, assistant, user
+    assert client.delete(f"/api/conversations/{conv['id']}").status_code == 204
+
+
+def test_ask_with_metadata_filters_scopes_retrieval(client, collection, handbook, tmp_path, fake_llm):
+    upload(client, collection["id"], handbook, metadata=json.dumps({"category": "HR"}))
+    other = tmp_path / "it.md"
+    other.write_text("# IT policy\n\nPasswords must be 12 characters and rotate every 90 days.", encoding="utf-8")
+    upload(client, collection["id"], other, metadata=json.dumps({"category": "IT"}))
+    conv = client.post(f"/api/collections/{collection['id']}/conversations", json={"title": "x"}).json()
+    r = client.post(f"/api/conversations/{conv['id']}/ask", json={"question": "password rules", "retrieval": {"filters": {"category": "IT"}}})
+    sources = next(d for n, d in sse_events(r.text) if n == "sources")["sources"]
+    assert sources and all(s["filename"] == "it.md" for s in sources)
+    r = client.post(f"/api/conversations/{conv['id']}/ask", json={"question": "password rules", "retrieval": {"filters": {"category": "Legal"}}})
+    done = sse_events(r.text)[-1][1]
+    assert done["refused"] and done["sources"] == []
+
+
+def test_model_errors_are_reported_as_events(client, collection, handbook, fake_llm):
+    from docchat.llm import LLMError
+
+    upload(client, collection["id"], handbook)
+    conv = client.post(f"/api/collections/{collection['id']}/conversations", json={}).json()
+
+    def boom(messages):
+        raise LLMError("model 'x' was not found")
+
+    fake_llm.answer = boom
+    events = sse_events(client.post(f"/api/conversations/{conv['id']}/ask", json={"question": "leave?"}).text)
+    assert events[-1][0] == "error" and "not found" in events[-1][1]["message"]
+    assert client.post("/api/models/test", json={"base_url": "http://x/v1", "model": "x"}).json()["ok"] is False
+    fake_llm.answer = "OK"
+    assert client.post("/api/models/test", json={"base_url": "http://x/v1", "model": "x"}).json()["ok"] is True
+
+
+def test_eval_endpoint_streams_results_and_stores_run(client, collection, handbook, fake_llm, ctx):
+    upload(client, collection["id"], handbook)
+    (ctx.golden_dir / "mini.yaml").write_text(
+        "name: mini\nquestions:\n  - {id: q1, question: 'leave per month?', expected_facts: ['1.5 days'], expected_sources: ['handbook.md']}\n"
+        "  - {id: q2, question: 'pets?', answerable: false}\n",
+        encoding="utf-8",
+    )
+    assert client.get("/api/golden").json()[0]["questions"] == 2
+    fake_llm.answer = lambda m: "1.5 days [1]." if "leave" in m[-1]["content"] else "I could not find this in the documents."
+    events = sse_events(client.post(f"/api/collections/{collection['id']}/eval", json={"golden": "mini", "retrieval": {"mode": "keyword"}}).text)
+    assert [n for n, _ in events] == ["start", "result", "result", "done"]
+    run = events[-1][1]["run"]
+    assert run["metrics"]["accuracy_pct"] == 100.0 and run["settings"]["retrieval"]["mode"] == "keyword"
+    assert client.get(f"/api/collections/{collection['id']}/eval/runs").json()[0]["id"] == run["id"]
+    assert client.get(f"/api/eval/runs/{run['id']}").json()["results"][0]["id"] == "q1"
+    assert client.post(f"/api/collections/{collection['id']}/eval", json={"golden": "missing"}).status_code == 404
+
+
+def test_request_id_header_round_trips(client):
+    r = client.get("/api/health", headers={"X-Request-ID": "req_test123"})
+    assert r.headers["x-request-id"] == "req_test123"
+    assert client.get("/api/health").headers["x-request-id"].startswith("req_")
