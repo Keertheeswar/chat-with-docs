@@ -15,7 +15,9 @@ Repository: https://github.com/Keertheeswar/chat-with-docs
 | 8 | Dockerfile, compose with Ollama, CI workflow | WRITTEN; Docker not installed here, so untested locally | `.github/workflows/ci.yml` |
 | 9 | Evaluation comparison: retrieval-only matrix 4 strategies × 3 modes; full re-run with the tightened prompt | DONE: matrix; re-run 22/24 again (prompt change did not move the two misses) | `eval/results/` |
 | 10 | README (setup, architecture, decisions, production path, AI usage, what next), screenshots | DONE with both runs; opinion sections marked TODO for the user's own words | `README.md` |
-| 11 | Engineering log of defects found | 17 entries | `docs/ENGINEERING_LOG.md` |
+| 11 | Engineering log of defects found | 20 entries | `docs/ENGINEERING_LOG.md` |
+| 12 | Second UI round (2026-12-10 night): three-column layout (nav / workspace / agent), dark glowing theme with light toggle, Knowledge Hub with folders, chunk-level metadata, per-chat knowledge selection, live pipeline stages, citation viewer with highlighted words, query settings popover with recommended defaults (temp 0) | DONE; 66 backend tests; bundle rebuilt in the scratch copy; screenshots retaken | commits `b4dc335`, `c1e42d2` and following |
+| 13 | Live defect: "name from the resume" refused three times; slow generation | Fixed retrieval (title-match list, PDF word spacing); speed is memory-bound on this laptop (documented) | `docs/ENGINEERING_LOG.md` 18–20 |
 
 ## Open items for the user
 - `cd frontend && npm install` needs a reachable npm registry; the configured one (`ruby.intellectdesign.com`) does not resolve from here.

@@ -73,14 +73,17 @@ docker build -t chat-with-docs . && docker run -p 8000:8000 -e LLM_BASE_URL=http
 | Upload PDF, DOCX, TXT, Markdown; tables kept as Markdown tables; scanned PDF pages OCR'd (optional extra) | `extract.py` |
 | Chunking strategy per upload: recursive, fixed window, per page, per section; size and overlap sliders; tables never split mid-row | `chunking.py`, upload dialog |
 | PII masking before indexing (email, phone, PAN, Aadhaar with Verhoeff check, cards with Luhn check, IPs) with counts shown per document | `pii.py` |
-| Metadata per document (title, category, tags, date, custom fields), editable later, used as retrieval filters in the chat | `metadata.py`, document view |
-| Chunk viewer: every chunk with page, section, kind, OCR and injection flags, token estimate | document view |
-| Hybrid retrieval: BM25+ keyword + cosine vector search, reciprocal rank fusion; vector-only and keyword-only modes | `retrieval.py` |
+| Knowledge garden: folders (nestable) with metadata that cascades to every document and chunk inside; documents can be moved between folders | `metadata.py`, Knowledge Hub |
+| Metadata at three levels: folder, document (title, category, tags, date, custom fields) and single chunk; all editable later and used as retrieval filters in the chat | `metadata.py`, document view |
+| Per-chat knowledge selection: tick folders and/or single documents; saved on the chat and applied to every question | `KnowledgePicker.tsx`, conversations API |
+| Chunk viewer: every chunk with page, section, kind, OCR and injection flags, token estimate, and a "Tag" button for chunk metadata | document view |
+| Hybrid retrieval: BM25+ keyword + cosine vector search + a title-match list for documents named in the question, fused with reciprocal rank fusion; vector-only and keyword-only modes | `retrieval.py` |
 | Contextual chunk headers (title › section prepended before embedding) | `ingest.py` |
 | Context budget, relevance gate, fixed refusal sentence, numbered citations validated in code | `answer.py`, `guards.py` |
-| Streaming answers (SSE): stage → sources → tokens → done with trace | `api.py`, `App.tsx` |
+| Streaming answers (SSE) with the live pipeline shown step by step: question checked → embedded → vector search → keyword search → re-ranked → context packed → generating, each with its time and a one-line result | `api.py`, `ChatPanel.tsx` |
+| Citations open the cited passage in an overlay with the answer's words highlighted; the original file opens in the same overlay (PDF at the cited page) | `DocViewer.tsx`, `highlight.ts` |
 | Model choice in the UI: installed Ollama models, or any OpenAI-compatible endpoint with your key (memory-only); connection test | settings panel |
-| Sampling controls with explanations: temperature, top-p, top-k (Ollama only), max tokens; retrieval top-k and mode | settings panel |
+| Sampling and retrieval controls with explanations and "recommended" markers (temperature 0, top-p 0.9, hybrid, top-k 5), in the chat's ⚙ popover and the global settings | `SettingsPanel.tsx` |
 | Chat history: conversations and messages with ids, feedback per answer, settings snapshot per message | SQLite, sidebar |
 | Golden-set evaluation from the UI or CLI; runs stored and compared side by side | `evaluation.py`, eval view |
 | Observability: JSON logs with request id, per-stage timings, Prometheus `/metrics`, health endpoint | `observability.py` |
@@ -331,6 +334,10 @@ gate (11), PII in code rather than a model (13), deterministic evaluation (18), 
 - PII masking is pattern-based: names and addresses are not masked; an NER pass would be the production answer.
 - Questions that need arithmetic across passages (e.g. list price plus a percentage plan) depend on the model;
   the small local model gets some wrong.
+- Speed on this laptop is bound by memory, not code: with Chrome and the IDE open, Ollama's 4.7 GB model
+  is partly swapped and reads prompts at 7–13 tokens/s, so a 1,200-token prompt takes two to three minutes.
+  The live pipeline shows where the time goes (retrieval ~160 ms, the rest is the model). Free memory, a GPU
+  or a hosted key pasted into the UI brings the same question down to seconds.
 - The BM25 index is rebuilt per collection on every change; fine for thousands of chunks, not millions.
 - Conversations have no user ownership; everyone who can reach the server sees every collection.
 - `.docx` only (not `.doc`), `.pdf`, `.txt`, `.md`; no HTML, spreadsheets or images outside PDFs.
