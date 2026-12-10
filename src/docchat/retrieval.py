@@ -12,6 +12,7 @@ import re
 import time
 from collections.abc import Generator
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from rank_bm25 import BM25Plus
 
@@ -68,6 +69,7 @@ class Retrieved:
     keyword_rank: int | None = None
     similarity: float | None = None  # cosine similarity when the vector list saw it
     bm25: float | None = None
+    title_match: bool = False  # the question names this chunk's document
 
     @property
     def why(self) -> str:
@@ -76,6 +78,8 @@ class Retrieved:
             parts.append(f"vector #{self.vector_rank} (cos {self.similarity:.2f})")
         if self.keyword_rank is not None:
             parts.append(f"keyword #{self.keyword_rank} (bm25 {self.bm25:.1f})")
+        if self.title_match:
+            parts.append("document named in the question")
         return ", ".join(parts)
 
 
@@ -90,14 +94,21 @@ class KeywordIndex:
 
     ids: list[str] = field(default_factory=list)
     vocab: list[frozenset[str]] = field(default_factory=list)  # tokens per chunk: BM25+ scores every chunk, we keep only real matches
+    titles: list[frozenset[str]] = field(default_factory=list)  # title words per chunk (title and file name of its document)
     _bm25: BM25Plus | None = None
 
     @classmethod
-    def build(cls, chunks: list[dict]) -> KeywordIndex:
+    def build(cls, chunks: list[dict], titles: dict[str, str] | None = None) -> KeywordIndex:
         corpus = [tokenize(c["embed_text"]) for c in chunks]
         index = cls(ids=[c["id"] for c in chunks], vocab=[frozenset(t) for t in corpus])
+        index.titles = [frozenset(t for t in tokenize((titles or {}).get(c.get("document_id", ""), "")) if len(t) >= 3) for c in chunks]
         index._bm25 = BM25Plus(corpus) if corpus else None
         return index
+
+    def title_matches(self, query: str, allowed: set[str] | None = None) -> list[str]:
+        """Chunks whose document title shares a word with the question, in document order."""
+        terms = {t for t in tokenize(query) if len(t) >= 3}
+        return [cid for cid, title in zip(self.ids, self.titles, strict=True) if title & terms and (allowed is None or cid in allowed)]
 
     def search(self, query: str, top_k: int, allowed: set[str] | None = None) -> list[tuple[str, float]]:
         if self._bm25 is None:
@@ -120,7 +131,8 @@ class Retriever:
 
     def keyword_index(self, collection_id: str) -> KeywordIndex:
         if collection_id not in self._keyword:
-            self._keyword[collection_id] = KeywordIndex.build(self.db.chunks_for_collection(collection_id))
+            titles = {d["id"]: f"{d.get('title', '')} {Path(d.get('filename', '')).stem}" for d in self.db.list_documents(collection_id)}
+            self._keyword[collection_id] = KeywordIndex.build(self.db.chunks_for_collection(collection_id), titles)
         return self._keyword[collection_id]
 
     def search(self, collection_id: str, query: str, settings: RetrievalSettings) -> list[Retrieved]:
@@ -154,6 +166,12 @@ class Retriever:
             t = time.perf_counter()
             keyword_hits = self.keyword_index(collection_id).search(query, settings.candidates, allowed)
             yield Step("keyword_search", _ms(t), f"{len(keyword_hits)} chunks share a query term (BM25)")
+        title_hits: list[str] = []
+        if settings.mode == "hybrid":
+            # A question that names a document ("the resume", "the travel policy") should reach that document even
+            # when its wording matches no passage. Chunks of documents whose title shares a word with the question
+            # form a third ranked list for the fusion below.
+            title_hits = self.keyword_index(collection_id).title_matches(query, allowed)[: settings.candidates]
 
         t = time.perf_counter()
         fused: dict[str, Retrieved] = {}
@@ -171,6 +189,10 @@ class Retriever:
             r = touch(chunk_id)
             r.keyword_rank, r.bm25 = rank, score
             r.score += 1.0 / (settings.rrf_k + rank) if settings.mode == "hybrid" else score
+        for rank, chunk_id in enumerate(title_hits, start=1):
+            r = touch(chunk_id)
+            r.title_match = True
+            r.score += 1.0 / (settings.rrf_k + rank)
 
         ranked = sorted(fused.values(), key=lambda r: -r.score)[: settings.top_k]
         rows = self.db.chunks_by_ids([r.chunk["id"] for r in ranked])

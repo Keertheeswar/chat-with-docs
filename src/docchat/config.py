@@ -34,7 +34,7 @@ class Settings:
     allowed_extensions: tuple[str, ...] = (".pdf", ".docx", ".txt", ".md")
     context_budget_chars: int = 6000  # ~1,500 tokens of retrieved text per answer; keeps CPU latency bounded
     min_relevance: float = 0.35  # cosine similarity of the best hit below which we refuse instead of guessing
-    history_turns: int = 4  # previous question/answer pairs sent to the model
+    history_turns: int = 3  # previous question/answer pairs sent to the model
     log_json: bool = True
     cors_origins: tuple[str, ...] = field(default_factory=lambda: ("http://localhost:5173",))
 

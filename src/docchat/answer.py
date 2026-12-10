@@ -68,6 +68,13 @@ class AskRequest:
     mask_pii_in_answer: bool = True
 
 
+HISTORY_CHARS = 600
+
+
+def _trim(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
 def build_messages(question: str, sources: list[Source], history: list[dict[str, str]], history_turns: int) -> list[dict[str, str]]:
     context = "\n\n".join(
         f"[{s.n}] {s.filename}" + (f", page {s.page}" if s.page is not None else "") + (f", section \"{s.section}\"" if s.section else "")
@@ -76,7 +83,9 @@ def build_messages(question: str, sources: list[Source], history: list[dict[str,
         for s in sources
     )
     messages = [{"role": "system", "content": SYSTEM_PROMPT}]
-    messages += history[-2 * history_turns :]
+    # Earlier turns give follow-up questions their referent ("what about Chennai?"); the gist is enough for that,
+    # and every character here is prompt the CPU has to read again, so long past answers are cut.
+    messages += [{"role": m["role"], "content": _trim(m["content"], HISTORY_CHARS)} for m in history[-2 * history_turns :]]
     messages.append({"role": "user", "content": f"Document passages:\n\n{context}\n\nQuestion: {question}"})
     return messages
 

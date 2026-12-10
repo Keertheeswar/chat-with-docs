@@ -76,3 +76,16 @@ def test_delete_document_removes_vectors_and_rows(ctx, handbook):
     assert ctx.store.count("col_1") == 0 and ctx.db.chunks_for_document(result.document_id) == []
     ctx.retriever.invalidate("col_1")
     assert ctx.retriever.search("col_1", "leave", RetrievalSettings()) == []
+
+
+def test_hybrid_reaches_a_document_named_in_the_question(ctx, handbook, tmp_path):
+    ingest_handbook(ctx, handbook)
+    resume = tmp_path / "Jane_Doe_Resume.md"
+    resume.write_text("# Jane Doe\n\nSenior engineer, Chennai.\n\nExperience: ten years building logistics software.", encoding="utf-8")
+    r = ingest_handbook(ctx, resume)
+    hits = ctx.retriever.search("col_1", "what is the person's name in the resume?", RetrievalSettings(mode="hybrid", top_k=3))
+    assert any(h.chunk["document_id"] == r.document_id and h.title_match for h in hits)
+    assert any("document named in the question" in h.why for h in hits)
+    # vector and keyword modes stay pure: no title list is mixed in
+    hits = ctx.retriever.search("col_1", "what is the person's name in the resume?", RetrievalSettings(mode="vector", top_k=3))
+    assert not any(h.title_match for h in hits)

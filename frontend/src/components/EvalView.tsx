@@ -62,8 +62,9 @@ export function EvalView({ collectionId, settings, onError }: Props) {
 
   const info = goldens.find((g) => g.name === golden)
   return (
-    <div className="scroll">
-      <div className="page">
+    <>
+      <div className="ws-head"><h2>Evaluation</h2></div>
+      <div className="ws-body">
         <div className="card">
           <h3>Golden-set evaluation</h3>
           <div className="small muted" style={{ marginBottom: 10 }}>
@@ -159,7 +160,7 @@ export function EvalView({ collectionId, settings, onError }: Props) {
           </div>
         )}
       </div>
-    </div>
+    </>
   )
 }
 

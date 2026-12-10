@@ -257,7 +257,10 @@ def _page_items(page) -> list[tuple[float, str, str]]:
         if md:
             items.append((table.bbox[1], "table", md))
             boxes.append(table.bbox)
-    lines = page.extract_text_lines(return_chars=False) if hasattr(page, "extract_text_lines") else []
+    # x_tolerance decides when two characters belong to the same word. pdfplumber's default of 3 points glues words
+    # in 10-point text whose word gaps are ~2.8 points (common in tightly set resumes and reports); a fifth of the
+    # font size keeps kerned letters together and still splits words.
+    lines = page.extract_text_lines(return_chars=False, x_tolerance_ratio=0.2) if hasattr(page, "extract_text_lines") else []
     if not lines and (page.extract_text() or "").strip():  # very old pdfplumber: no positions, keep the plain text
         return items + [(0.0, "line", line) for line in (page.extract_text() or "").splitlines()]
     previous_bottom: float | None = None

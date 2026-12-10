@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ask } from './api'
 import { useSettings } from './settings'
-import { ChatView } from './components/ChatView'
+import { ChatPanel } from './components/ChatPanel'
 import { DocumentView } from './components/DocumentView'
+import { DocViewer, type ViewerTarget } from './components/DocViewer'
 import { EvalView } from './components/EvalView'
+import { FolderDialog } from './components/FolderDialog'
+import { KnowledgeHub } from './components/KnowledgeHub'
+import { KnowledgePicker } from './components/KnowledgePicker'
+import { Nav, type NavPage } from './components/Nav'
 import { SettingsPanel } from './components/SettingsPanel'
-import { Sidebar } from './components/Sidebar'
 import { SourcesPanel } from './components/SourcesPanel'
 import { UploadDialog, type UploadFields } from './components/UploadDialog'
-import type { Collection, Conversation, Doc, Health, Message, ModelsInfo, Source, Trace } from './types'
-
-type View = { kind: 'chat' } | { kind: 'document'; id: string } | { kind: 'eval' }
+import { sentenceFor } from './highlight'
+import type { Collection, Conversation, Doc, DocumentMeta, Facets, Folder, Health, Message, ModelsInfo, Source, Stage, Trace } from './types'
 
 export default function App() {
   const [health, setHealth] = useState<Health | null>(null)
@@ -18,14 +21,21 @@ export default function App() {
   const [collections, setCollections] = useState<Collection[]>([])
   const [collectionId, setCollectionId] = useState<string | null>(() => localStorage.getItem('docchat.collection'))
   const [documents, setDocuments] = useState<Doc[]>([])
+  const [folders, setFolders] = useState<Folder[]>([])
+  const [facets, setFacets] = useState<Facets | null>(null)
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [conversationId, setConversationId] = useState<string | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
-  const [view, setView] = useState<View>({ kind: 'chat' })
-  const [rightTab, setRightTab] = useState<'sources' | 'settings'>('sources')
+  const [page, setPage] = useState<NavPage>('knowledge')
+  const [agentsTab, setAgentsTab] = useState<'knowledge' | 'sources'>('knowledge')
+  const [activeFolderId, setActiveFolderId] = useState<string | null>(null)
+  const [openDocId, setOpenDocId] = useState<string | null>(null)
+  const [viewer, setViewer] = useState<ViewerTarget | null>(null)
+  const [folderDialog, setFolderDialog] = useState<{ folder: Folder | null; parentId: string | null } | null>(null)
+  const [upload, setUpload] = useState<{ files: File[]; folderId: string | null } | null>(null)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null)
   const [flashN, setFlashN] = useState<number | null>(null)
-  const [uploadOpen, setUploadOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [toast, setToast] = useState<{ text: string; error: boolean } | null>(null)
   const [settings, updateSettings] = useSettings()
@@ -37,18 +47,23 @@ export default function App() {
   }, [])
   const fail = useCallback((e: unknown) => notify((e as Error).message || String(e), true), [notify])
 
+  useEffect(() => { document.documentElement.setAttribute('data-theme', settings.theme) }, [settings.theme])
+
   // ---- loading
   const loadCollections = useCallback(async () => {
     const list = await api.collections()
     setCollections(list)
     setCollectionId((current) => (current && list.some((c) => c.id === current) ? current : (list[0]?.id ?? null)))
   }, [])
+  const loadFacets = useCallback((id: string) => api.facets(id).then(setFacets).catch(() => setFacets(null)), [])
   const loadCollection = useCallback(async (id: string) => {
-    const [docs, convs] = await Promise.all([api.documents(id), api.conversations(id)])
+    const [docs, fs, convs] = await Promise.all([api.documents(id), api.folders(id), api.conversations(id)])
     setDocuments(docs)
+    setFolders(fs)
     setConversations(convs)
+    loadFacets(id)
     return convs
-  }, [])
+  }, [loadFacets])
 
   useEffect(() => {
     api.health().then(setHealth).catch(() => notify('The API is not reachable. Start it with: docchat serve', true))
@@ -58,85 +73,78 @@ export default function App() {
 
   useEffect(() => {
     if (!collectionId) {
-      setDocuments([])
-      setConversations([])
-      setConversationId(null)
-      setMessages([])
+      setDocuments([]); setFolders([]); setConversations([]); setConversationId(null); setMessages([]); setFacets(null)
       return
     }
     localStorage.setItem('docchat.collection', collectionId)
     setConversationId(null)
     setMessages([])
-    setView({ kind: 'chat' })
-    loadCollection(collectionId).then((convs) => { if (convs[0]) selectConversation(convs[0].id) }).catch(fail)
+    setActiveFolderId(null)
+    setOpenDocId(null)
+    loadCollection(collectionId).then((convs) => { if (convs[0]) selectConversation(convs[0].id, false) }).catch(fail)
   }, [collectionId])
 
-  async function selectConversation(id: string) {
+  async function selectConversation(id: string, goToAgents = true) {
     try {
       const conv = await api.conversation(id)
       setConversationId(id)
+      setConversations((cs) => cs.map((c) => (c.id === id ? { ...c, ...conv, messages: undefined } : c)))
       setMessages(conv.messages)
       const last = [...conv.messages].reverse().find((m) => m.role === 'assistant')
       setSelectedMessageId(last?.id ?? null)
-      setView({ kind: 'chat' })
+      if (goToAgents) setPage('agents')
     } catch (e) {
       fail(e)
     }
   }
 
-  // ---- actions
+  // ---- gardens (collections)
   async function createCollection(name: string) {
-    try {
-      const c = await api.createCollection(name)
-      await loadCollections()
-      setCollectionId(c.id)
-    } catch (e) {
-      fail(e)
-    }
+    try { const c = await api.createCollection(name); await loadCollections(); setCollectionId(c.id) } catch (e) { fail(e) }
   }
   async function deleteCollection(id: string) {
     const c = collections.find((x) => x.id === id)
-    if (!confirm(`Delete collection "${c?.name}" with ${c?.document_count} documents and all its chats?`)) return
-    try {
-      await api.deleteCollection(id)
-      await loadCollections()
-    } catch (e) {
-      fail(e)
-    }
+    if (!confirm(`Delete garden "${c?.name}" with ${c?.document_count} documents and all its chats?`)) return
+    try { await api.deleteCollection(id); await loadCollections() } catch (e) { fail(e) }
   }
-  async function newConversation() {
+
+  // ---- folders
+  async function saveFolder(name: string, parentId: string | null, metadata: DocumentMeta) {
     if (!collectionId) return
     try {
-      const conv = await api.createConversation(collectionId)
-      setConversations([{ ...conv, message_count: 0 }, ...conversations])
-      setConversationId(conv.id)
-      setMessages([])
-      setSelectedMessageId(null)
-      setView({ kind: 'chat' })
-    } catch (e) {
-      fail(e)
-    }
+      if (folderDialog?.folder) await api.updateFolder(folderDialog.folder.id, { name, metadata, parent_id: parentId })
+      else await api.createFolder(collectionId, name, parentId, metadata)
+      setFolders(await api.folders(collectionId))
+      loadFacets(collectionId)
+    } catch (e) { fail(e); throw e }
   }
-  async function deleteConversation(id: string) {
+  async function deleteFolder(folder: Folder) {
+    if (!collectionId || !confirm(`Delete folder "${folder.name}"? Its documents and sub-folders move up one level.`)) return
     try {
-      await api.deleteConversation(id)
-      setConversations(conversations.filter((c) => c.id !== id))
-      if (conversationId === id) {
-        setConversationId(null)
-        setMessages([])
-      }
-    } catch (e) {
-      fail(e)
-    }
+      await api.deleteFolder(folder.id)
+      if (activeFolderId === folder.id) setActiveFolderId(folder.parent_id)
+      await loadCollection(collectionId)
+    } catch (e) { fail(e) }
   }
-  async function upload(file: File, fields: UploadFields): Promise<string> {
-    if (!collectionId) throw new Error('select a collection first')
+  async function moveDocument(doc: Doc, folderId: string | null) {
+    try {
+      const updated = await api.moveDocument(doc.id, folderId)
+      setDocuments((ds) => ds.map((d) => (d.id === doc.id ? updated : d)))
+      if (collectionId) { setFolders(await api.folders(collectionId)); loadFacets(collectionId) }
+    } catch (e) { fail(e) }
+  }
+
+  // ---- documents
+  async function doUpload(file: File, fields: UploadFields): Promise<string> {
+    if (!collectionId) throw new Error('create a garden first')
     const doc = await api.upload(collectionId, file, {
-      strategy: fields.strategy, chunk_size: String(fields.chunk_size), overlap: String(fields.overlap),
-      mask_pii: String(fields.mask_pii), ocr: String(fields.ocr), metadata: JSON.stringify(fields.metadata),
+      strategy: fields.strategy, chunk_size: String(fields.chunk_size), overlap: String(fields.overlap), mask_pii: String(fields.mask_pii),
+      ocr: String(fields.ocr), metadata: JSON.stringify(fields.metadata), folder_id: fields.folder_id ?? '',
     })
     setDocuments((docs) => [...docs, doc])
+    api.folders(collectionId).then(setFolders).catch(() => undefined)
     loadCollections().catch(() => undefined)
+    loadFacets(collectionId)
     const pii = Object.entries(doc.ingest.pii_counts).map(([k, v]) => `${v} ${k}`).join(', ')
     return `${doc.chunk_count} chunks in ${doc.ingest.seconds}s` + (pii ? ` · masked ${pii}` : '') + (doc.ingest.ocr_pages.length ? ` · OCR on ${doc.ingest.ocr_pages.length} page(s)` : '') + (doc.ingest.flagged_chunks ? ` · ${doc.ingest.flagged_chunks} chunk flagged for instructions` : '') + (doc.ingest.warnings.length ? ` · ${doc.ingest.warnings.join('; ')}` : '')
   }
@@ -145,28 +153,48 @@ export default function App() {
     try {
       await api.deleteDocument(id)
       setDocuments(documents.filter((d) => d.id !== id))
-      setView({ kind: 'chat' })
+      setOpenDocId(null)
       loadCollections().catch(() => undefined)
-    } catch (e) {
-      fail(e)
-    }
+      if (collectionId) { api.folders(collectionId).then(setFolders).catch(() => undefined); loadFacets(collectionId) }
+    } catch (e) { fail(e) }
+  }
+
+  // ---- chats
+  async function newConversation() {
+    if (!collectionId) return
+    try {
+      const scope = activeFolderId && page === 'knowledge' ? { folder_ids: [activeFolderId] } : {}
+      const conv = await api.createConversation(collectionId, scope)
+      setConversations([{ ...conv, message_count: 0 }, ...conversations])
+      setConversationId(conv.id)
+      setMessages([])
+      setSelectedMessageId(null)
+      setPage('agents')
+      setAgentsTab('knowledge')
+    } catch (e) { fail(e) }
+  }
+  async function deleteConversation(id: string) {
+    try {
+      await api.deleteConversation(id)
+      setConversations(conversations.filter((c) => c.id !== id))
+      if (conversationId === id) { setConversationId(null); setMessages([]) }
+    } catch (e) { fail(e) }
+  }
+  async function patchConversation(patch: { title?: string; document_ids?: string[]; folder_ids?: string[] }) {
+    if (!conversationId) return
+    try {
+      const updated = await api.updateConversation(conversationId, patch)
+      setConversations((cs) => cs.map((c) => (c.id === conversationId ? { ...c, ...updated } : c)))
+    } catch (e) { fail(e) }
   }
 
   async function sendQuestion(question: string) {
-    let convId = conversationId
-    if (!convId) {
-      if (!collectionId) return
-      const conv = await api.createConversation(collectionId).catch((e) => { fail(e); return null })
-      if (!conv) return
-      convId = conv.id
-      setConversations([{ ...conv, message_count: 0 }, ...conversations])
-      setConversationId(convId)
-    }
+    const convId = conversationId
+    if (!convId || !collectionId) return
     const tempUser: Message = { id: 'pending-user', conversation_id: convId, role: 'user', content: question, sources: [], trace: {} as Trace, settings: {}, feedback: null, created_at: new Date().toISOString() }
-    const tempAssistant: Message = { ...tempUser, id: 'pending-assistant', role: 'assistant', content: '', streaming: true, stage: 'retrieving' }
+    const tempAssistant: Message = { ...tempUser, id: 'pending-assistant', role: 'assistant', content: '', streaming: true, stages: [] }
     setMessages((m) => [...m, tempUser, tempAssistant])
     setBusy(true)
-    setRightTab('sources')
     abort.current = new AbortController()
     let assistantId = 'pending-assistant'
     const patch = (update: (m: Message) => Message) => setMessages((ms) => ms.map((m) => (m.id === assistantId ? update(m) : m)))
@@ -177,101 +205,120 @@ export default function App() {
           setMessages((ms) => ms.map((m) => (m.id === 'pending-user' ? { ...m, id: ids.user_message_id } : m.id === 'pending-assistant' ? { ...m, id: ids.assistant_message_id } : m)))
           assistantId = ids.assistant_message_id
           setSelectedMessageId(assistantId)
-        } else if (event === 'stage') patch((m) => ({ ...m, stage: data.name as string }))
+        } else if (event === 'stage') patch((m) => ({ ...m, stages: [...(m.stages ?? []), data as unknown as Stage] }))
         else if (event === 'sources') patch((m) => ({ ...m, sources: data.sources as Source[] }))
         else if (event === 'token') patch((m) => ({ ...m, content: m.content + (data.text as string) }))
-        else if (event === 'done') {
-          const saved = data.message as Message
-          patch(() => ({ ...saved, streaming: false }))
-        } else if (event === 'error') patch((m) => ({ ...m, streaming: false, error: String(data.message) }))
+        else if (event === 'done') patch(() => ({ ...(data.message as Message), streaming: false }))
+        else if (event === 'error') patch((m) => ({ ...m, streaming: false, error: String(data.message) }))
       }, abort.current.signal)
     } catch (e) {
       if ((e as Error).name === 'AbortError') patch((m) => ({ ...m, streaming: false, content: m.content || '(stopped)' }))
       else patch((m) => ({ ...m, streaming: false, error: (e as Error).message }))
     }
     setBusy(false)
-    api.conversations(collectionId!).then(setConversations).catch(() => undefined)
+    api.conversations(collectionId).then((cs) => setConversations(cs)).catch(() => undefined)
   }
 
   async function feedback(id: string, value: number | null) {
-    try {
-      await api.feedback(id, value)
-      setMessages((ms) => ms.map((m) => (m.id === id ? { ...m, feedback: value } : m)))
-    } catch (e) {
-      fail(e)
-    }
+    try { await api.feedback(id, value); setMessages((ms) => ms.map((m) => (m.id === id ? { ...m, feedback: value } : m))) } catch (e) { fail(e) }
   }
 
+  function openCitation(message: Message, n: number) {
+    setSelectedMessageId(message.id)
+    setAgentsTab('sources')
+    setFlashN(n)
+    setTimeout(() => setFlashN(null), 1500)
+    const source = message.sources.find((s) => s.n === n)
+    const doc = source && documents.find((d) => d.id === source.document_id)
+    if (source && doc) setViewer({ doc, chunkId: source.chunk_id, sentence: sentenceFor(message.content, n), page: source.page })
+  }
+
+  const garden = collections.find((c) => c.id === collectionId) ?? null
   const conversation = conversations.find((c) => c.id === conversationId) ?? null
   const selectedMessage = messages.find((m) => m.id === selectedMessageId) ?? null
-  const activeDoc = view.kind === 'document' ? documents.find((d) => d.id === view.id) ?? null : null
+  const openDoc = openDocId ? documents.find((d) => d.id === openDocId) ?? null : null
+  const scopeLabel = !conversation ? 'no chat' : (conversation.folder_ids?.length || conversation.document_ids?.length)
+    ? `${conversation.folder_ids?.length ?? 0} folder${conversation.folder_ids?.length === 1 ? '' : 's'}, ${conversation.document_ids?.length ?? 0} doc${conversation.document_ids?.length === 1 ? '' : 's'}`
+    : 'whole garden'
 
   return (
     <div className="app">
-      <Sidebar
-        health={health}
-        collections={collections}
-        collectionId={collectionId}
-        onSelectCollection={setCollectionId}
-        onCreateCollection={createCollection}
-        onDeleteCollection={deleteCollection}
-        documents={documents}
-        activeDocumentId={activeDoc?.id ?? null}
-        onOpenDocument={(id) => setView({ kind: 'document', id })}
-        onUpload={() => setUploadOpen(true)}
-        conversations={conversations}
-        conversationId={conversationId}
-        onSelectConversation={selectConversation}
-        onNewConversation={newConversation}
-        onDeleteConversation={deleteConversation}
-        evalActive={view.kind === 'eval'}
-        onShowEval={() => setView({ kind: 'eval' })}
+      <Nav
+        page={page} onPage={(pg) => { setPage(pg); if (pg === 'knowledge') setOpenDocId(null) }}
+        health={health} collections={collections} collectionId={collectionId}
+        onSelectCollection={setCollectionId} onCreateCollection={createCollection} onDeleteCollection={deleteCollection}
+        conversations={conversations} conversationId={conversationId} onSelectConversation={(id) => selectConversation(id)}
+        onNewConversation={newConversation} onDeleteConversation={deleteConversation}
+        theme={settings.theme} onTheme={(theme) => updateSettings((s) => ({ ...s, theme }))}
+        onOpenSettings={() => setSettingsOpen(true)} documentCount={documents.length}
       />
-      <main className="main">
-        <div className="topbar">
-          <h2>
-            {view.kind === 'chat' && (conversation ? conversation.title : 'Chat')}
-            {view.kind === 'document' && (activeDoc?.title || 'Document')}
-            {view.kind === 'eval' && 'Evaluation'}
-          </h2>
-          {view.kind === 'chat' && conversation && <span className="mono">{conversation.id}</span>}
-          <div className="spacer" />
-          {health && (
-            <span className={`badge ${health.ollama_reachable ? 'ok' : 'warn'}`} title={health.llm_base_url}>
-              {health.ollama_reachable ? 'Ollama online' : 'Ollama not reachable'}
-            </span>
-          )}
-          {view.kind !== 'chat' && <button className="btn small" onClick={() => setView({ kind: 'chat' })}>Back to chat</button>}
-        </div>
-        {view.kind === 'chat' && (
-          <ChatView
-            conversation={conversation}
-            messages={messages}
-            busy={busy}
-            settings={settings}
-            documents={documents}
-            selectedMessageId={selectedMessageId}
-            onAsk={sendQuestion}
-            onStop={() => abort.current?.abort()}
-            onSelectMessage={(id, n) => { setSelectedMessageId(id); setRightTab('sources'); setFlashN(n ?? null); if (n) setTimeout(() => setFlashN(null), 1500) }}
-            onFeedback={feedback}
-            onSettings={updateSettings}
-            onNewChat={newConversation}
+      <main className="workspace">
+        {page === 'knowledge' && !openDoc && garden && (
+          <KnowledgeHub
+            gardenName={garden.name} folders={folders} documents={documents} activeFolderId={activeFolderId}
+            onSelectFolder={setActiveFolderId} onOpenDocument={setOpenDocId}
+            onUploadFiles={(files) => setUpload({ files, folderId: activeFolderId })} onUploadClick={() => setUpload({ files: [], folderId: activeFolderId })}
+            onNewFolder={(parentId) => setFolderDialog({ folder: null, parentId })} onEditFolder={(folder) => setFolderDialog({ folder, parentId: folder.parent_id })}
+            onDeleteFolder={deleteFolder}
           />
         )}
-        {view.kind === 'document' && activeDoc && (
-          <DocumentView doc={activeDoc} onBack={() => setView({ kind: 'chat' })} onSaved={(d) => { setDocuments(documents.map((x) => (x.id === d.id ? d : x))); notify('Metadata saved') }} onDelete={deleteDocument} onError={(m) => notify(m, true)} />
+        {page === 'knowledge' && !garden && <div className="empty"><h3>Create a knowledge garden</h3><div>Use the ＋ next to "Knowledge garden" on the left. A garden is one index; folders organise it.</div></div>}
+        {page === 'knowledge' && openDoc && (
+          <DocumentView
+            doc={openDoc} folders={folders} onBack={() => setOpenDocId(null)}
+            onSaved={(d) => { setDocuments(documents.map((x) => (x.id === d.id ? d : x))); notify('Metadata saved') }}
+            onDelete={deleteDocument} onView={setViewer} onMove={moveDocument} onError={(m) => notify(m, true)} onFacetsChanged={() => collectionId && loadFacets(collectionId)}
+          />
         )}
-        {view.kind === 'eval' && collectionId && <EvalView collectionId={collectionId} settings={settings} onError={(m) => notify(m, true)} />}
+        {page === 'agents' && (
+          <>
+            <div className="ws-head">
+              <div>
+                <h2>RAG Agents</h2>
+                <div className="crumbs">{conversation ? <>chat <b>{conversation.title}</b> · <span className="mono">{conversation.id}</span></> : 'Pick a chat on the left or start a new one'}</div>
+              </div>
+            </div>
+            {conversation && (
+              <>
+                <div className="tabs">
+                  <button className={agentsTab === 'knowledge' ? 'on' : ''} onClick={() => setAgentsTab('knowledge')}>Knowledge for this chat</button>
+                  <button className={agentsTab === 'sources' ? 'on' : ''} onClick={() => setAgentsTab('sources')}>Sources &amp; trace</button>
+                </div>
+                {agentsTab === 'knowledge' ? (
+                  <div className="ws-body">
+                    <div className="card">
+                      <h3>What this agent may read</h3>
+                      <div className="small muted" style={{ marginBottom: 8 }}>Tick whole folders (their sub-folders follow) or single documents. The selection is saved on the chat and applied to every question; the filter chips under the composer narrow it further by metadata.</div>
+                      <KnowledgePicker conversation={conversation} folders={folders} documents={documents} onChange={(folder_ids, document_ids) => patchConversation({ folder_ids, document_ids })} />
+                    </div>
+                  </div>
+                ) : (
+                  <SourcesPanel message={selectedMessage} flashN={flashN} documents={documents} onView={setViewer} />
+                )}
+              </>
+            )}
+          </>
+        )}
+        {page === 'eval' && collectionId && <EvalView collectionId={collectionId} settings={settings} onError={(m) => notify(m, true)} />}
       </main>
-      <aside className="right">
-        <div className="tabs">
-          <button className={rightTab === 'sources' ? 'on' : ''} onClick={() => setRightTab('sources')}>Sources &amp; trace</button>
-          <button className={rightTab === 'settings' ? 'on' : ''} onClick={() => setRightTab('settings')}>Model &amp; retrieval</button>
+      <ChatPanel
+        conversation={conversation} messages={messages} busy={busy} settings={settings} facets={facets} health={health} models={models}
+        selectedMessageId={selectedMessageId} scopeLabel={scopeLabel}
+        onAsk={sendQuestion} onStop={() => abort.current?.abort()}
+        onSelectMessage={(id) => { setSelectedMessageId(id); if (page === 'agents') setAgentsTab('sources') }}
+        onCite={openCitation} onFeedback={feedback} onSettings={updateSettings} onNewChat={newConversation} onRename={(title) => patchConversation({ title })}
+      />
+      {upload && <UploadDialog health={health} folders={folders} initialFolderId={upload.folderId} initialFiles={upload.files} onClose={() => setUpload(null)} onUpload={doUpload} />}
+      {folderDialog && <FolderDialog folders={folders} folder={folderDialog.folder} parentId={folderDialog.parentId} onClose={() => setFolderDialog(null)} onSave={saveFolder} />}
+      {viewer && <DocViewer target={viewer} onClose={() => setViewer(null)} />}
+      {settingsOpen && (
+        <div className="overlay" onClick={() => setSettingsOpen(false)}>
+          <div className="dialog" style={{ width: 'min(640px, 94vw)' }} onClick={(e) => e.stopPropagation()}>
+            <div className="row" style={{ marginBottom: 6 }}><h2 className="grow" style={{ margin: 0 }}>Model &amp; retrieval</h2><button className="icon-btn" onClick={() => setSettingsOpen(false)}>✕</button></div>
+            <SettingsPanel settings={settings} onChange={updateSettings} models={models} health={health} />
+          </div>
         </div>
-        {rightTab === 'sources' ? <SourcesPanel message={selectedMessage} flashN={flashN} /> : <SettingsPanel settings={settings} onChange={updateSettings} models={models} health={health} />}
-      </aside>
-      {uploadOpen && <UploadDialog health={health} onClose={() => setUploadOpen(false)} onUpload={upload} />}
+      )}
       {toast && <div className={`toast ${toast.error ? 'error' : ''}`}>{toast.text}</div>}
     </div>
   )

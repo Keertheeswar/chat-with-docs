@@ -1,7 +1,7 @@
 // Thin typed client over the REST API. Streaming endpoints return server-sent events over a POST,
 // which EventSource cannot do, so they are read with fetch + ReadableStream.
 
-import type { Chunk, Collection, Conversation, Doc, DocumentMeta, EvalRun, GoldenInfo, Health, Message, ModelsInfo, UISettings } from './types'
+import type { Chunk, Collection, Conversation, Doc, DocumentMeta, EvalRun, Facets, Folder, GoldenInfo, Health, Message, ModelsInfo, UISettings } from './types'
 
 export class ApiError extends Error {
   status: number
@@ -47,6 +47,16 @@ export const api = {
   document: (id: string) => request<Doc>(`/api/documents/${id}`),
   chunks: (id: string) => request<Chunk[]>(`/api/documents/${id}/chunks`),
   updateMetadata: (id: string, metadata: DocumentMeta) => request<Doc>(`/api/documents/${id}`, json('PATCH', { metadata })),
+  moveDocument: (id: string, folderId: string | null) => request<Doc>(`/api/documents/${id}`, json('PATCH', folderId ? { folder_id: folderId } : { move_to_root: true })),
+  updateChunkMetadata: (id: string, metadata: DocumentMeta) => request<Chunk>(`/api/chunks/${id}`, json('PATCH', { metadata })),
+  facets: (collectionId: string) => request<Facets>(`/api/collections/${collectionId}/facets`),
+
+  folders: (collectionId: string) => request<Folder[]>(`/api/collections/${collectionId}/folders`),
+  createFolder: (collectionId: string, name: string, parentId: string | null, metadata: DocumentMeta) =>
+    request<Folder>(`/api/collections/${collectionId}/folders`, json('POST', { name, parent_id: parentId, metadata })),
+  updateFolder: (id: string, patch: { name?: string; metadata?: DocumentMeta; parent_id?: string | null }) =>
+    request<Folder>(`/api/folders/${id}`, json('PATCH', patch.parent_id === null ? { ...patch, parent_id: undefined, move_to_root: true } : patch)),
+  deleteFolder: (id: string) => request<void>(`/api/folders/${id}`, { method: 'DELETE' }),
   deleteDocument: (id: string) => request<void>(`/api/documents/${id}`, { method: 'DELETE' }),
   upload: (collectionId: string, file: File, fields: Record<string, string>) => {
     const form = new FormData()
@@ -59,7 +69,10 @@ export const api = {
   },
 
   conversations: (collectionId: string) => request<Conversation[]>(`/api/collections/${collectionId}/conversations`),
-  createConversation: (collectionId: string) => request<Conversation>(`/api/collections/${collectionId}/conversations`, json('POST', {})),
+  createConversation: (collectionId: string, scope: { document_ids?: string[]; folder_ids?: string[] } = {}) =>
+    request<Conversation>(`/api/collections/${collectionId}/conversations`, json('POST', scope)),
+  updateConversation: (id: string, patch: { title?: string; document_ids?: string[]; folder_ids?: string[] }) =>
+    request<Conversation>(`/api/conversations/${id}`, json('PATCH', patch)),
   conversation: (id: string) => request<Conversation & { messages: Message[] }>(`/api/conversations/${id}`),
   deleteConversation: (id: string) => request<void>(`/api/conversations/${id}`, { method: 'DELETE' }),
   feedback: (messageId: string, feedback: number | null) => request<{ feedback: number | null }>(`/api/messages/${messageId}/feedback`, json('POST', { feedback })),

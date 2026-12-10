@@ -1,11 +1,15 @@
-"""Chat completions through any OpenAI-compatible endpoint, with streaming.
+"""Chat completions with streaming: Ollama's native API for a local model, the OpenAI-compatible API for everything else.
 
-One client class serves local Ollama and hosted providers; the UI can override the endpoint, key and model per
-request. A key supplied by the browser is used for that request only: it is never stored or logged.
+Ollama also speaks the OpenAI protocol, but that layer ignores ``options`` and ``keep_alive``: the context window
+stays at Ollama's 4096-token default (a long prompt is then silently cut from the front, system prompt first) and
+the model is unloaded five minutes after the last question, so the next one pays the reload. The native ``/api/chat``
+call sets both. The UI can override the endpoint, key and model per request; a key supplied by the browser is used
+for that request only and is never stored or logged.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -15,6 +19,18 @@ import httpx
 from openai import APIConnectionError, APIStatusError, OpenAI
 
 log = logging.getLogger(__name__)
+
+OLLAMA_NUM_CTX = 8192  # enough for the system prompt, 6000 characters of passages, history and a 700-token answer
+OLLAMA_KEEP_ALIVE = "30m"
+
+
+def is_ollama(base_url: str) -> bool:
+    return ":11434" in base_url
+
+
+def ollama_root(base_url: str) -> str:
+    root = base_url.rstrip("/")
+    return root[: -len("/v1")] if root.endswith("/v1") else root
 
 
 @dataclass(frozen=True)
@@ -72,6 +88,71 @@ class OpenAICompatibleLLM:
         except (APIConnectionError, APIStatusError) as exc:
             raise LLMError(_describe(exc, settings)) from exc
         return response.choices[0].message.content or ""
+
+
+class OllamaLLM:
+    """Streams from Ollama's ``/api/chat`` (newline-delimited JSON) with an explicit context window and keep-alive."""
+
+    def __init__(self, timeout: float = 600.0) -> None:
+        self.timeout = timeout
+
+    def _body(self, messages: list[dict[str, str]], settings: LLMSettings, stream: bool) -> dict:
+        options = {"temperature": settings.temperature, "top_p": settings.top_p, "num_predict": settings.max_tokens, "num_ctx": OLLAMA_NUM_CTX}
+        if settings.top_k is not None:
+            options["top_k"] = settings.top_k
+        return {"model": settings.model, "messages": messages, "stream": stream, "options": options, "keep_alive": OLLAMA_KEEP_ALIVE}
+
+    def stream(self, messages: list[dict[str, str]], settings: LLMSettings) -> Iterator[str]:
+        url = f"{ollama_root(settings.base_url)}/api/chat"
+        try:
+            with httpx.stream("POST", url, json=self._body(messages, settings, True), timeout=self.timeout) as response:
+                if response.status_code != 200:
+                    response.read()
+                    raise LLMError(_describe_http(response.status_code, response.text, settings))
+                for line in response.iter_lines():
+                    if not line.strip():
+                        continue
+                    event = json.loads(line)
+                    if event.get("error"):
+                        raise LLMError(f"Ollama: {event['error']}")
+                    text = (event.get("message") or {}).get("content")
+                    if text:
+                        yield text
+                    if event.get("done"):
+                        log.info("ollama done model=%s prompt_tokens=%s answer_tokens=%s prompt_ms=%s answer_ms=%s", settings.model, event.get("prompt_eval_count"),
+                                 event.get("eval_count"), _ns_to_ms(event.get("prompt_eval_duration")), _ns_to_ms(event.get("eval_duration")))
+        except httpx.HTTPError as exc:
+            raise LLMError(f"could not reach {settings.base_url}: {exc}") from exc
+
+    def complete(self, messages: list[dict[str, str]], settings: LLMSettings) -> str:
+        return "".join(self.stream(messages, settings))
+
+
+class RoutingLLM:
+    """Picks the client from the base URL: Ollama natively, anything else through the OpenAI protocol."""
+
+    def __init__(self, timeout: float = 600.0) -> None:
+        self.ollama = OllamaLLM(timeout)
+        self.openai = OpenAICompatibleLLM(timeout)
+
+    def _pick(self, settings: LLMSettings) -> ChatLLM:
+        return self.ollama if is_ollama(settings.base_url) else self.openai
+
+    def stream(self, messages: list[dict[str, str]], settings: LLMSettings) -> Iterator[str]:
+        return self._pick(settings).stream(messages, settings)
+
+    def complete(self, messages: list[dict[str, str]], settings: LLMSettings) -> str:
+        return self._pick(settings).complete(messages, settings)
+
+
+def _ns_to_ms(ns: int | None) -> int | None:
+    return None if ns is None else int(ns / 1_000_000)
+
+
+def _describe_http(status: int, text: str, settings: LLMSettings) -> str:
+    if status == 404:
+        return f"model '{settings.model}' was not found at {settings.base_url}"
+    return f"the endpoint returned HTTP {status}: {text[:200]}"
 
 
 def _describe(exc: Exception, settings: LLMSettings) -> str:

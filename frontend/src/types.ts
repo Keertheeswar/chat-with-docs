@@ -38,6 +38,7 @@ export interface Doc {
   status: string
   error: string
   created_at: string
+  folder_id: string | null
 }
 
 export interface Chunk {
@@ -51,6 +52,31 @@ export interface Chunk {
   flagged: boolean
   text: string
   token_estimate: number
+  metadata: DocumentMeta
+}
+
+export interface Folder {
+  id: string
+  collection_id: string
+  parent_id: string | null
+  name: string
+  metadata: DocumentMeta
+  created_at: string
+  document_count: number
+}
+
+export interface Facets {
+  categories: { value: string; chunks: number }[]
+  tags: { value: string; chunks: number }[]
+  keys: string[]
+}
+
+/** One retrieval stage reported by the server while a question is being answered. */
+export interface Stage {
+  name: string
+  ms?: number
+  detail?: string
+  done: boolean
 }
 
 export interface Source {
@@ -94,7 +120,7 @@ export interface Message {
   feedback: number | null
   created_at: string
   streaming?: boolean
-  stage?: string
+  stages?: Stage[]
   error?: string
 }
 
@@ -104,6 +130,8 @@ export interface Conversation {
   title: string
   created_at: string
   updated_at: string
+  document_ids: string[]
+  folder_ids: string[]
   message_count?: number
   messages?: Message[]
 }
@@ -202,4 +230,5 @@ export interface UISettings {
   llm: LLMChoice
   retrieval: RetrievalChoice
   mask_pii_in_answer: boolean
+  theme: 'dark' | 'light'
 }

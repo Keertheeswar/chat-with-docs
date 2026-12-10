@@ -31,7 +31,7 @@ from .evaluation import GoldenSet, list_golden, load_golden, run_eval, summarise
 from .extract import ocr_available
 from .ids import new_id
 from .ingest import IngestOptions, Ingestor
-from .llm import ChatLLM, LLMError, LLMSettings, OpenAICompatibleLLM, list_ollama_models
+from .llm import ChatLLM, LLMError, LLMSettings, RoutingLLM, list_ollama_models
 from .metadata import documents_in_scope, folder_descendants, resolve_scope, with_folder_metadata
 from .metadata import facets as metadata_facets
 from .metadata import normalise as normalise_metadata
@@ -61,7 +61,7 @@ class AppContext:
         db = Database(settings.sqlite_path)
         store = ChromaStore(settings.chroma_path)
         embedder = OpenAIEmbedder(settings.llm_base_url, settings.llm_api_key, settings.embedding_model, batch_size=settings.embedding_batch_size, timeout=settings.timeout_seconds)
-        llm = OpenAICompatibleLLM(timeout=settings.timeout_seconds)
+        llm = RoutingLLM(timeout=settings.timeout_seconds)
         retriever = Retriever(db, store, embedder)
         return cls(settings, db, store, embedder, llm, retriever, Ingestor(db, store, embedder), AnswerEngine(retriever, llm, settings))
 

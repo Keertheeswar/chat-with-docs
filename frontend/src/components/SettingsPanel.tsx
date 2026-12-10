@@ -7,9 +7,12 @@ interface Props {
   onChange: (update: (s: UISettings) => UISettings) => void
   models: ModelsInfo | null
   health: Health | null
+  compact?: boolean // inside the chat popover: tuning knobs only, no provider block
 }
 
-export function SettingsPanel({ settings, onChange, models, health }: Props) {
+const Rec = ({ on }: { on: boolean }) => (on ? <span className="rec">recommended</span> : null)
+
+export function SettingsPanel({ settings, onChange, models, health, compact = false }: Props) {
   const [test, setTest] = useState<string>('')
   const llm = settings.llm
   const r = settings.retrieval
@@ -29,8 +32,9 @@ export function SettingsPanel({ settings, onChange, models, health }: Props) {
   }
 
   return (
-    <div className="scroll" style={{ padding: 14 }}>
-      <div className="section-title"><span>Model</span></div>
+    <div className={compact ? '' : 'ws-body'}>
+      {!compact && <>
+      <h4 className="lbl">Model</h4>
       <div className="seg" style={{ marginBottom: 10 }}>
         <button className={llm.provider === 'ollama' ? 'on' : ''} onClick={() => setLLM({ provider: 'ollama', model: '' })}>Local (Ollama)</button>
         <button className={llm.provider === 'custom' ? 'on' : ''} onClick={() => setLLM({ provider: 'custom' })}>Your API key</button>
@@ -68,14 +72,16 @@ export function SettingsPanel({ settings, onChange, models, health }: Props) {
         <button className="btn small" onClick={runTest}>Test connection</button>
         <span className="small muted">{test}</span>
       </div>
+      </>}
 
+      <h4 className="lbl">Sampling</h4>
       <label className="field">
-        <span className="lbl">Temperature <span>{llm.temperature}</span></span>
+        <span className="lbl">Temperature <span>{llm.temperature} <Rec on={llm.temperature === 0} /></span></span>
         <input type="range" min={0} max={1} step={0.05} value={llm.temperature} onChange={(e) => setLLM({ temperature: Number(e.target.value) })} />
-        <div className="why">How random the next token is. Grounded answers should be repeatable, so the default is 0.1; raise it only for more varied wording.</div>
+        <div className="why">How random the next token is. 0 makes the answer to the same question the same every time, which is what you want when the answer must come from the documents. Raise it only for more varied wording.</div>
       </label>
       <label className="field">
-        <span className="lbl">Top-p <span>{llm.top_p}</span></span>
+        <span className="lbl">Top-p <span>{llm.top_p} <Rec on={llm.top_p === 0.9} /></span></span>
         <input type="range" min={0.1} max={1} step={0.05} value={llm.top_p} onChange={(e) => setLLM({ top_p: Number(e.target.value) })} />
         <div className="why">Nucleus sampling: only tokens whose cumulative probability reaches top-p are considered. 0.9 trims the long tail of unlikely words without flattening the answer.</div>
       </label>
@@ -92,19 +98,19 @@ export function SettingsPanel({ settings, onChange, models, health }: Props) {
         <div className="why">Hard cap on the answer length. Bounds the cost of a model that rambles, and the wait on a CPU.</div>
       </label>
 
-      <div className="section-title" style={{ marginTop: 8 }}><span>Retrieval</span></div>
+      <h4 className="lbl" style={{ marginTop: 8 }}>Retrieval</h4>
       <div className="seg" style={{ marginBottom: 6 }}>
         {(['hybrid', 'vector', 'keyword'] as const).map((m) => (
           <button key={m} className={r.mode === m ? 'on' : ''} onClick={() => setRet({ mode: m })}>{m}</button>
         ))}
-      </div>
+      </div> <Rec on={r.mode === 'hybrid'} />
       <div className="why" style={{ marginBottom: 12 }}>
         {r.mode === 'hybrid' && 'Vector similarity and BM25 keyword search, merged with reciprocal rank fusion. Embeddings catch paraphrases ("time off" ≈ "leave"); BM25 catches exact codes, amounts and names. Default.'}
         {r.mode === 'vector' && 'Embedding similarity only. Good for paraphrased questions; weak on product codes and exact numbers.'}
         {r.mode === 'keyword' && 'BM25 keyword search only. Exact terms only; a paraphrase that shares no words with the passage will miss.'}
       </div>
       <label className="field">
-        <span className="lbl">Retrieval top-k <span>{r.top_k} passages</span></span>
+        <span className="lbl">Retrieval top-k <span>{r.top_k} passages <Rec on={r.top_k === 5} /></span></span>
         <input type="range" min={1} max={12} step={1} value={r.top_k} onChange={(e) => setRet({ top_k: Number(e.target.value) })} />
         <div className="why">How many passages the model is shown. More raises recall for multi-part questions but adds noise and latency; the context budget ({health?.defaults.context_budget_chars ?? 6000} chars) caps the total anyway.</div>
       </label>

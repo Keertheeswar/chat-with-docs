@@ -80,3 +80,13 @@ def test_pack_sources_respects_budget_and_flags():
     assert [s.n for s in sources] == [1, 2] and sources[1].flagged
     text = build_messages("q", sources, [], 2)[-1]["content"]
     assert "[1] f.md, page 1" in text and "WARNING" in text
+
+
+def test_history_is_trimmed_before_it_reaches_the_model():
+    from docchat.answer import HISTORY_CHARS, build_messages
+
+    long_answer = "x" * 5000
+    history = [{"role": "user", "content": "q1"}, {"role": "assistant", "content": long_answer}] * 4
+    messages = build_messages("q", [], history, history_turns=2)
+    assert len(messages) == 1 + 4 + 1  # system, two turns, the question
+    assert all(len(m["content"]) <= HISTORY_CHARS for m in messages[1:-1])
