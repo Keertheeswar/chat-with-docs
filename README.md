@@ -6,7 +6,7 @@ on a free local model (Ollama) with no API key, and switches to any OpenAI-compa
 
 Built for the Newpage Solutions AI FDE assignment, Option 1.
 
-![Chat with cited answer and the sources panel](docs/screenshots/01_chat_answer_with_sources.png)
+![Knowledge Hub with folders, and the RAG agent chat](docs/screenshots/01_knowledge_hub_folders.png)
 
 **What makes it more than a demo**
 
@@ -357,8 +357,12 @@ gate (11), PII in code rather than a model (13), deterministic evaluation (18), 
 
 ## Screenshots
 
+Taken against the running app with the sample corpus (dark theme by default, light theme one click away).
+
 | | |
 |---|---|
-| ![Chat](docs/screenshots/01_chat_answer_with_sources.png) | ![Refusal](docs/screenshots/02_refusal_not_in_documents.png) |
-| ![Settings](docs/screenshots/03_model_and_retrieval_settings.png) | ![Upload](docs/screenshots/04_upload_dialog_strategy_metadata.png) |
-| ![Document](docs/screenshots/05_document_chunks_and_metadata.png) | ![Evaluation](docs/screenshots/06_evaluation.png) |
+| ![Knowledge Hub](docs/screenshots/01_knowledge_hub_folders.png) Knowledge Hub: folders with inherited metadata, upload zone, document table | ![Chat scope](docs/screenshots/02_chat_knowledge_selection.png) A chat pinned to the Policies folder (sub-folders follow) |
+| ![Pipeline](docs/screenshots/03_live_pipeline.png) The live pipeline while a question runs: each stage ticked with its time | ![Answer](docs/screenshots/04_answer_with_citation.png) The answer with a citation chip (174 s of generation on this CPU, 1.3 s of retrieval) |
+| ![Viewer](docs/screenshots/05_citation_viewer_highlights.png) Clicking the chip: the cited passage with the answer's words highlighted | ![Original](docs/screenshots/06_original_pdf_overlay.png) The original PDF in the same overlay, rendered server-side at the cited page |
+| ![Trace](docs/screenshots/07_sources_trace_and_query_settings.png) Sources and trace, and the query settings popover with recommended values | ![Document](docs/screenshots/08_document_chunks_metadata.png) A document's chunks, each with a Tag button for chunk-level metadata |
+| ![Light](docs/screenshots/09_light_theme.png) Light theme | |
