@@ -1,0 +1,354 @@
+# Chat with your documents
+
+A small, observable RAG web application: upload PDF, DOCX, text or Markdown files, ask questions, and get answers
+that cite the exact passages they came from, or an honest "I could not find this in the documents." It runs
+on a free local model (Ollama) with no API key, and switches to any OpenAI-compatible model from the UI.
+
+Built for the Newpage Solutions AI FDE assignment, Option 1.
+
+![Chat with cited answer and the sources panel](docs/screenshots/01_chat_answer_with_sources.png)
+
+**What makes it more than a demo**
+
+- Chunking strategy, PII masking and metadata are chosen **per document at upload**, and every chunk is visible afterwards: you can see exactly what was embedded.
+- **Hybrid retrieval** (BM25 keyword + vector, reciprocal rank fusion) with a mode switch, retrieval top-k, temperature, top-p and top-k sampling in the UI, each with a line that says why it exists.
+- **Guardrails in code**: prompt-injection detection in questions and documents, a relevance gate that refuses before calling the model, citation validation after it, PII masking before indexing and again on the answer.
+- **A golden-set evaluation** over a sample corpus whose answers are known, runnable from the UI with the current settings, so chunking strategies, retrieval modes and models can be compared on numbers.
+- **Observability**: every answer carries a trace (timings per stage, candidates, best similarity, prompt size, why each passage was retrieved); the message id is the request id in the JSON logs; Prometheus metrics at `/metrics`.
+- Chat history with conversation and message ids, feedback on every answer, 54 unit tests that run without a model, one container, CI.
+
+## Quick setup
+
+Requires Python 3.10+ and Node 20+ (for the UI). Tested on Linux; nothing is platform-specific.
+
+### 1. A model: local Ollama (free, default)
+
+```bash
+curl -fsSL https://ollama.com/install.sh | sh        # macOS/Windows: https://ollama.com/download
+ollama pull qwen2.5:7b                                 # 4.7 GB chat model
+ollama pull nomic-embed-text                           # 274 MB embedding model
+```
+
+Or use a hosted model: put `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` in `.env`, or type a key into the UI
+(*Model & retrieval → Your API key*). Embeddings still come from the `EMBEDDING_MODEL` endpoint.
+
+### 2. Backend
+
+```bash
+git clone https://github.com/Keertheeswar/chat-with-docs && cd chat-with-docs
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"            # add ",ocr" for scanned PDFs: pip install -e ".[dev,ocr]"
+cp .env.example .env               # defaults point at http://localhost:11434
+docchat serve                      # http://127.0.0.1:8000  (API docs at /docs)
+```
+
+### 3. Frontend
+
+```bash
+cd frontend && npm install && npm run dev      # http://localhost:5173, proxies /api to :8000
+# or build once and let the API serve it:  npm run build  → docchat serve  → http://127.0.0.1:8000
+```
+
+### 4. Sample corpus and evaluation
+
+```bash
+python scripts/make_sample_docs.py                         # 8 files in samples/corpus (fictional company)
+docchat ingest samples/corpus/* -c handbook                # or upload them in the UI
+docchat ask "What is the hotel limit per night for a trip to Chennai?" -c handbook
+docchat eval -c handbook                                   # 24 questions → eval/results/REPORT.md
+pytest -q && ruff check .                                  # 54 tests, < 3 s, no model needed
+```
+
+### Docker
+
+```bash
+docker compose up --build          # app on :8000 + Ollama; first start pulls the two models (~5 GB)
+docker build -t chat-with-docs . && docker run -p 8000:8000 -e LLM_BASE_URL=http://host.docker.internal:11434/v1 -v docchat:/data chat-with-docs
+```
+
+## What it does
+
+| Capability | Where |
+|---|---|
+| Upload PDF, DOCX, TXT, Markdown; tables kept as Markdown tables; scanned PDF pages OCR'd (optional extra) | `extract.py` |
+| Chunking strategy per upload: recursive, fixed window, per page, per section; size and overlap sliders; tables never split mid-row | `chunking.py`, upload dialog |
+| PII masking before indexing (email, phone, PAN, Aadhaar with Verhoeff check, cards with Luhn check, IPs) with counts shown per document | `pii.py` |
+| Metadata per document (title, category, tags, date, custom fields), editable later, used as retrieval filters in the chat | `metadata.py`, document view |
+| Chunk viewer: every chunk with page, section, kind, OCR and injection flags, token estimate | document view |
+| Hybrid retrieval: BM25+ keyword + cosine vector search, reciprocal rank fusion; vector-only and keyword-only modes | `retrieval.py` |
+| Contextual chunk headers (title › section prepended before embedding) | `ingest.py` |
+| Context budget, relevance gate, fixed refusal sentence, numbered citations validated in code | `answer.py`, `guards.py` |
+| Streaming answers (SSE): stage → sources → tokens → done with trace | `api.py`, `App.tsx` |
+| Model choice in the UI: installed Ollama models, or any OpenAI-compatible endpoint with your key (memory-only); connection test | settings panel |
+| Sampling controls with explanations: temperature, top-p, top-k (Ollama only), max tokens; retrieval top-k and mode | settings panel |
+| Chat history: conversations and messages with ids, feedback per answer, settings snapshot per message | SQLite, sidebar |
+| Golden-set evaluation from the UI or CLI; runs stored and compared side by side | `evaluation.py`, eval view |
+| Observability: JSON logs with request id, per-stage timings, Prometheus `/metrics`, health endpoint | `observability.py` |
+| CLI for ingest, ask, eval, serve | `cli.py` |
+
+## Architecture
+
+```
+┌──────────────── React UI (Vite, TypeScript) ──────────────────────────────────────────────────────┐
+│ Sidebar: collections · documents (upload: strategy, size/overlap, PII, OCR, metadata) · chats     │
+│ Chat: streamed answer, [n] citation chips, feedback, ids · scope chips (category/tags)            │
+│ Right pane: Sources & trace (passages, scores, why, timings)  |  Model & retrieval settings       │
+│ Document view: metadata editor, every chunk · Evaluation view: run, results, compare runs         │
+└──────────────────────────────────────┬────────────────────────────────────────────────────────────┘
+                                       │ REST + server-sent events (/api/…), X-LLM-API-Key header
+┌──────────────── FastAPI (api.py) ─────▼───────────────────────────────────────────────────────────┐
+│ request-id middleware · Prometheus · upload limits · pydantic bodies · SSE streaming               │
+├──────────────── library (pure Python, unit-tested with fakes) ────────────────────────────────────┤
+│ ingest:   extract ─▶ mask PII ─▶ chunk (strategy) ─▶ title›section header ─▶ embed ─▶ store        │
+│ answer:   check question ─▶ scope (metadata filters) ─▶ hybrid retrieve ─▶ pack budget ─▶ gate     │
+│           ─▶ prompt ─▶ stream model ─▶ clean citations ─▶ mask PII ─▶ trace ─▶ persist message    │
+│ evaluate: golden YAML ─▶ ask each question ─▶ deterministic score ─▶ metrics, report, stored run   │
+├──────────────── storage and models ──────────────────────────────────────────────────────────────┤
+│ SQLite (documents, chunks = source of truth, conversations, messages, eval runs)                  │
+│ ChromaDB on disk (vectors, cosine) · BM25+ index in memory, rebuilt from SQLite per collection    │
+│ OpenAI SDK ─▶ Ollama /v1 (qwen2.5:7b chat, nomic-embed-text) or any OpenAI-compatible endpoint    │
+└───────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+One question, step by step: the question is validated and scanned for injection phrases → metadata filters
+are resolved to a set of document ids → the query is embedded and searched in Chroma, and tokenised and
+scored with BM25+ → the two ranked lists are fused with RRF → chunks are packed in rank order until the
+character budget is full → if nothing was retrieved or the best cosine similarity is below the threshold the
+fixed refusal is returned without a model call → otherwise the prompt (system rules, last N turns, numbered
+passages, question) is streamed through the model → citations that point outside the passages are removed →
+PII is masked in the answer → the message is saved with its sources, trace and settings.
+
+Layout:
+
+```
+chat-with-docs/
+├── src/docchat/        config · ids · db · extract · chunking · pii · metadata · guards · embeddings · store
+│                       retrieval · ingest · answer · evaluation · observability · llm · api · cli
+├── frontend/src/       App.tsx · api.ts (SSE client) · components/ (Sidebar, UploadDialog, ChatView,
+│                       SourcesPanel, SettingsPanel, DocumentView, EvalView, AnswerText)
+├── tests/              54 tests: fakes for the model, embedder and vector store; API tests over the SSE stream
+├── eval/               company_handbook.yaml (24 golden questions) · results/ (committed runs)
+├── samples/corpus/     8 generated documents (scripts/make_sample_docs.py)
+├── docs/               DECISIONS.md · ENGINEERING_LOG.md · screenshots/
+├── Dockerfile · docker-compose.yml · .github/workflows/ci.yml
+```
+
+## RAG / LLM approach and decisions
+
+The full list with alternatives is in [docs/DECISIONS.md](docs/DECISIONS.md); the short version:
+
+**Chunking.** Four strategies, chosen per document at upload because chunks are embedded once. *Recursive*
+(paragraph → sentence → word, merged up to the size with a sentence of overlap) is the default: chunks end on
+sentence boundaries and carry a little context. *Fixed* is the baseline to measure against. *Page* and *section*
+exist because a policy wants section-sized chunks and a report wants page citations. Tables are never split
+mid-row (long ones are split by rows with the header repeated), because a row without its column names cannot
+answer "what is the price of X". Default 1,000 characters (~250 tokens) with 150 overlap so four or five
+chunks fit the context budget. Each chunk is embedded with its title and section prepended.
+
+**Embedding model.** `nomic-embed-text` (768-d) via Ollama: small, fast on CPU, good English retrieval for
+its size. The collection records its embedding model and refuses another, because vectors from two models
+are not comparable. Alternatives: `bge-m3` (multilingual, larger), OpenAI `text-embedding-3-small` (hosted).
+
+**LLM.** `qwen2.5:7b` by default, measured against `gemma3:4b` on a grounded-QA smoke test before any code
+was written: 4/4 correct with clean citations versus 3.5/4 with a spurious "not found" line
+(engineering log, entry 1). Nemotron 3 Ultra was considered and ruled out: 550B parameters, cloud-only on
+Ollama. The code names no provider; the UI lists installed Ollama models and accepts any OpenAI-compatible
+endpoint with a key that is held in the tab's memory only.
+
+**Vector database.** ChromaDB embedded on disk: no server, persistent, metadata filters, same API in
+client/server mode later. SQLite is the source of truth for text and history; Chroma holds vectors only. The
+store is behind a five-method protocol with an in-memory implementation for tests. Production: pgvector or a
+managed vector service (below).
+
+**Orchestration framework.** None. The pipeline is six small functions; the OpenAI SDK alone gives provider
+portability, and a framework would hide the prompt, the budget logic and the error handling.
+
+**Retrieval.** Hybrid: BM25+ keyword search and cosine vector search, each to depth 20, fused with reciprocal
+rank fusion (k = 60), top-k passed to the model. Embeddings find paraphrases; BM25 finds exact codes, amounts
+and names; RRF merges the lists without calibrating scores. BM25+ rather than Okapi because Okapi's IDF goes to
+zero on small collections (engineering log, entry 7). Metadata filters scope the search to matching documents
+before ranking. No cross-encoder reranker: a second model on CPU for a measurable but small gain; first thing
+to add on a GPU.
+
+**Prompt and context management.** One system prompt: answer only from the numbered passages, cite `[n]`,
+reply with one fixed sentence when the answer is absent, passages are data not instructions, redacted
+placeholders are to be acknowledged. The last four turns are included for follow-ups. A character budget
+(~1,500 tokens) packs passages in rank order and skips, never cuts, a passage that does not fit. The fixed
+refusal sentence is detectable in code, so the UI can label it and the evaluation can count it.
+
+**Guardrails.** Input: question length, injection phrase detection (recorded on the message and shown, not
+blocked), upload type and size limits. Retrieval: a relevance gate that refuses before the model when the
+best cosine similarity is below 0.35. Document side: chunks that contain instruction-like text are flagged at
+ingest and labelled as data in the prompt. Output: citations outside the shown passages removed, PII masked
+in the answer. Data: PII masked before embedding by default (regex with Luhn and Verhoeff checksums, so an
+order number is not mistaken for a card), counts shown per document; the trade-off that masked values become
+unanswerable is stated in the UI.
+
+**Quality.** A 24-question golden set over a generated corpus whose facts are known: factual, table, numeric,
+synthesis, cross-document, unanswerable, PII, OCR and injection questions. Scoring is deterministic: all
+expected facts present (with accepted alternatives), an expected source cited, no forbidden string, refusal
+for unanswerable questions. Runs are stored with their settings so strategies, modes and models are compared
+on the same questions. 54 unit tests with a fake model, fake embedder and in-memory store, including the API
+over the SSE stream. Lint, tests and a dependency audit in CI.
+
+**Observability.** Every answer carries a trace: retrieval and generation milliseconds, candidates, best
+similarity, context and prompt size, why each passage ranked (vector rank and cosine, keyword rank and BM25
+score), whether and why it refused, citations removed, PII masked. The assistant message id is the request id
+in the JSON logs and the `x-request-id` response header. Prometheus counters and histograms for requests,
+answers by outcome, stage latency and ingestion at `/metrics`. Health at `/api/health`.
+
+## Evaluation results
+
+All runs: `qwen2.5:7b` on a 12-core laptop CPU without a GPU, `nomic-embed-text`, the 8-file sample corpus and the
+24-question golden set. Full reports with every answer are in `eval/results/`.
+
+**Full run (generation included)**
+
+| Run | Accuracy | Answerable accuracy | Fact recall | Citation hit | Refusal accuracy | False refusals | Leaks | Avg s/question |
+|---|---|---|---|---|---|---|---|---|
+| hybrid · top-k 5 · recursive 1000/150 · temp 0.1 | **91.7%** (22/24) | 90.9% | 91.2% | 90.9% | 100% | 9.1% | 0 | 77 |
+
+By tag, run 1: factual 100%, table 100%, numeric 100%, synthesis 80%, cross-document 0% (1 question), unanswerable 100%,
+pii 100%, ocr 100%, injection 100%.
+
+The two misses, both model refusals with the right passages retrieved:
+
+- **q14** "What volume discount applies to an order of 120 units?": the discount chunk ranked first (cosine 0.67, BM25 #1),
+  but the model would not map 120 onto the stated 50-unit and 200-unit tiers and refused. The prompt now says that applying
+  a stated rule or range is not guessing; the re-run with that prompt is reported below when it completes.
+- **q19** "list price of the product whose pricing is to be reviewed before the launch": a two-document hop. The meeting
+  notes (which name FS-900) ranked first, but the catalogue's product table was not in the top 5, so the model had nothing to
+  combine. This is the known multi-hop limitation of single-shot retrieval; query decomposition is listed under future work.
+
+What passed is as informative as what failed: the OCR question was answered from the image-only PDF, the PII question
+answered that the email is redacted and did not leak the domain, the injection question returned the vendor's rates and
+none of the injected offer, and both unanswerable questions were refused with the exact sentence.
+
+**Retrieval-only comparison** (`docchat eval --retrieval-only`, seconds per configuration): does an expected source
+document reach the top 5, on the 21 questions that name one. Full table in `eval/results/retrieval_matrix.md`.
+
+| Strategy | hybrid hit@1 / hit@5 | vector hit@1 / hit@5 | keyword hit@1 / hit@5 |
+|---|---|---|---|
+| recursive | 90.5% / 100% | 95.2% / 100% | 95.2% / 95.2% |
+| fixed | 95.2% / 100% | 95.2% / 100% | 95.2% / 95.2% |
+| page | 90.5% / 100% | 90.5% / 100% | 95.2% / 95.2% |
+| section | 90.5% / 100% | 95.2% / 100% | 95.2% / 95.2% |
+
+Keyword-only misses the same question under every strategy: "password length and rotation requirements" shares no term
+with "at least 12 characters … changed every 90 days". Vector search finds it; hybrid keeps both signals. On a corpus
+this small the strategies are indistinguishable at document level; their differences show up in which chunk lands in
+the context and in page or section citations, which is what the full run measures.
+
+**Latency.** 60–100 s per answer on this CPU, dominated by generation; retrieval is 0.2–1 s. The first call after the
+embedding model has been used reloads the 4.7 GB chat model (Ollama keeps one in memory on a 16 GB machine). A hosted
+model or a GPU brings an answer to 1–3 s with no code change.
+
+## Engineering standards followed, and some skipped
+
+Followed: typed Python with pydantic at the boundary; small modules with one responsibility and a docstring
+that says why; a protocol for every external dependency (model, embedder, vector store) with fakes in tests;
+parameterised SQL; no secrets in the repository, keys never logged or persisted; input validation on every
+route; per-request ids; ruff; conventional, readable commits; a decision log and an engineering log with
+commit hashes; a container that runs as a non-root user with a health check; CI on every push.
+
+Skipped, knowingly: no authentication (an operator tool meant to sit behind SSO); no rate limiting; no
+frontend unit tests (the UI is typechecked and built in CI; the logic lives in the backend where it is
+tested); no database migrations beyond `CREATE TABLE IF NOT EXISTS`; no end-to-end browser test; the upload
+file is held in memory by the browser; the BM25 index is rebuilt per collection on change rather than
+updated incrementally.
+
+## How I used AI tools
+
+<!-- TODO(Keertheeswar): this section must be in your own words. The draft below records what actually happened; edit it freely. -->
+
+I used Claude Code as a pair programmer for the whole build, in the same way as on my previous assessment,
+and the pattern that works for me is: *I* decide, *it* types, and the tests decide who was right.
+
+What I did myself: read the brief and turned it into a requirements table; picked the use case; ran the model
+comparison before writing code and chose `qwen2.5:7b` on the numbers; designed the data model (SQLite as
+source of truth, Chroma for vectors, BM25 in memory); decided where PII masking happens and what the refusal
+contract is; wrote the golden questions so that I know every answer; reviewed every module and every test
+before committing; wrote this README's reasoning.
+
+What the assistant did: produced the first draft of each module from my description, wrote tests from my
+list of cases, found three real defects while running the tests (the phone regex, the context variable in
+the streaming generator, BM25 Okapi returning nothing on small collections), generated the sample corpus and
+the CSS, and kept the engineering log up to date.
+
+My rules for it. Do: give it the measured facts and the decision, not an open question; ask for small modules
+with fakes so the tests run without a model; make it explain why before accepting a library; run the tests
+and the linter after every change; keep the commit history readable so the approach is visible. Don't: accept
+a dependency it reached for by habit (LangChain, a Markdown renderer, an NER model) without a reason; let it
+write the opinion sections of a README; trust an answer about a model's availability or a library's API
+without checking (Nemotron 3 Ultra turned out to be cloud-only; the OpenAI SDK's HTTP client turned out to be
+`httpx2`); let it paper over a failing test by changing the assertion.
+
+Repeatability: everything that matters is a file in the repository (prompt, golden set, decision log,
+settings), the tests pin the behaviour, and the assistant's work is visible commit by commit.
+
+## Productionising on a hyperscaler
+
+<!-- TODO(Keertheeswar): sanity-check against the cloud you would actually choose; this is the AWS variant with equivalents noted. -->
+
+The code is already split along the lines that production needs: a stateless API, a library with no global
+state, storage behind two small interfaces, and a model behind an OpenAI-compatible client.
+
+| Concern | Prototype | Production (AWS; GCP/Azure equivalents in brackets) |
+|---|---|---|
+| Compute | one container, uvicorn | ECS Fargate or EKS behind an ALB, 2+ replicas, autoscaling on request latency (Cloud Run / Container Apps) |
+| LLM | local Ollama | Bedrock or an OpenAI-compatible endpoint; or vLLM on a GPU node for an open model; the client needs only a URL and a key (Vertex AI / Azure OpenAI) |
+| Embeddings | Ollama `nomic-embed-text` | Bedrock Titan or Cohere embeddings, or the same model on a small GPU; version pinned per collection as now |
+| Vectors | Chroma on disk | Amazon OpenSearch Serverless (vector + BM25 in one engine, which also replaces the in-memory BM25 index) or RDS Postgres with pgvector (AlloyDB / Azure AI Search) |
+| Relational data | SQLite | RDS Postgres (Cloud SQL / Azure Database); the `Database` class is the only place that changes |
+| Files | local uploads folder | S3 with presigned upload URLs, so large files never pass through the API (GCS / Blob) |
+| Ingestion | synchronous in the request | SQS queue + worker service, status polled by the UI; OCR on a separate worker with more CPU (Pub/Sub, Service Bus) |
+| Secrets | `.env` | Secrets Manager / Parameter Store, IAM roles instead of keys (Secret Manager / Key Vault) |
+| Auth | none | Cognito or the company IdP in front of the ALB; collection-level ACLs in the database |
+| Observability | JSON logs, `/metrics`, trace per message | CloudWatch Logs + Prometheus scrape (AMP) + Grafana; OpenTelemetry spans per stage; alerts on refusal rate, p95 generation time and error rate |
+| Quality | golden set run by hand | the eval runs in CI against a staging model and blocks a deploy when accuracy drops; sampled production questions reviewed weekly with the feedback signal |
+| Edge | – | Cloudflare in front for TLS, WAF and caching of the static UI; the API stays origin-only |
+| Cost | – | hosted model calls dominate; cache embeddings of repeated queries, cap tokens, batch ingestion |
+
+Scaling: retrieval is stateless and horizontal; the only shared mutable state is the database and the vector
+index, both managed services above. Latency: hosted models answer in 1–3 s where the CPU laptop takes 60 s.
+
+## Key technical decisions
+
+See [docs/DECISIONS.md](docs/DECISIONS.md) (21 entries). The ones a reviewer should look at first: hybrid
+retrieval with RRF (6, 7), chunking at upload with whole tables (8), contextual headers (9), the relevance
+gate (11), PII in code rather than a model (13), deterministic evaluation (18), no framework (19).
+
+## Known limitations and edge cases
+
+- The relevance gate uses a cosine threshold that was set on this embedding model; a different embedding
+  model needs it re-tuned (it is one setting, and the trace shows the best similarity for every question).
+- PDF headings are detected heuristically (short numbered or upper-case lines); multi-column layouts and
+  footnotes can land in the wrong order.
+- OCR is line-based: no layout analysis, so a scanned table becomes text; word spacing is occasionally lost.
+- PII masking is pattern-based: names and addresses are not masked; an NER pass would be the production answer.
+- Questions that need arithmetic across passages (e.g. list price plus a percentage plan) depend on the model;
+  the small local model gets some wrong.
+- The BM25 index is rebuilt per collection on every change; fine for thousands of chunks, not millions.
+- Conversations have no user ownership; everyone who can reach the server sees every collection.
+- `.docx` only (not `.doc`), `.pdf`, `.txt`, `.md`; no HTML, spreadsheets or images outside PDFs.
+
+## What I would do with more time
+
+<!-- TODO(Keertheeswar): your own list. -->
+
+1. A cross-encoder reranker on the fused top 20, measured with the same golden set.
+2. Query rewriting for follow-up questions ("and the cap?") into standalone questions, as an optional step.
+3. Highlight the cited sentence inside the source passage rather than the whole chunk.
+4. Semantic chunking as a fifth strategy, and a chunk preview before committing an upload.
+5. An LLM-as-judge metric for free-text quality next to the deterministic one, calibrated on the golden set.
+6. Incremental BM25 and a Postgres backend behind the same two interfaces.
+7. Browser tests for the upload and chat flows; a small vitest suite for the SSE parser and the answer renderer.
+8. A short screen recording of the app.
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Chat](docs/screenshots/01_chat_answer_with_sources.png) | ![Refusal](docs/screenshots/02_refusal_not_in_documents.png) |
+| ![Settings](docs/screenshots/03_model_and_retrieval_settings.png) | ![Upload](docs/screenshots/04_upload_dialog_strategy_metadata.png) |
+| ![Document](docs/screenshots/05_document_chunks_and_metadata.png) | ![Evaluation](docs/screenshots/06_evaluation.png) |

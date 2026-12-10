@@ -10,12 +10,12 @@ Repository: https://github.com/Keertheeswar/chat-with-docs
 | 3 | Backend library: extraction, chunking, PII, guards, retrieval, answer, evaluation | DONE, 54 tests | commit `8f769ac` |
 | 4 | Sample corpus (8 files) and 24-question golden set | DONE | `scripts/make_sample_docs.py`, `eval/company_handbook.yaml` |
 | 5 | PDF reading order and headings; OCR verified on the scanned memo | DONE | commit `66f4bcd` |
-| 6 | Live ingest + first evaluation with qwen2.5:7b (hybrid, top-k 5) | RUNNING (started 16:03 UTC) | `eval/results/` when done |
-| 7 | React UI: three panes, upload dialog with strategy + metadata, chunk viewer, settings with "why", sources + trace, chat history with ids, feedback, eval view | WRITTEN, not yet built: npm registry unreachable on this machine | commit `f3b0fa6` |
+| 6 | Live ingest + first evaluation with qwen2.5:7b (hybrid, top-k 5) | DONE: 22/24, 100% refusal accuracy, 0 leaks, 31 min | `eval/results/qwen2.5-7b_hybrid_top5_recursive/` |
+| 7 | React UI: three panes, upload dialog with strategy + metadata, chunk viewer, settings with "why", sources + trace, chat history with ids, feedback, eval view | DONE; typechecked and built in a scratch copy with a sibling project's node_modules (npm registry unreachable here); screenshots taken against the real server | `docs/screenshots/` |
 | 8 | Dockerfile, compose with Ollama, CI workflow | WRITTEN; Docker not installed here, so untested locally | `.github/workflows/ci.yml` |
-| 9 | Evaluation comparison runs (vector vs keyword vs hybrid; strategies) | TODO after 6 | |
-| 10 | README (setup, architecture, decisions, production path, AI usage, what next), screenshots | TODO | |
-| 11 | Engineering log of defects found | IN PROGRESS | `docs/ENGINEERING_LOG.md` |
+| 9 | Evaluation comparison: retrieval-only matrix 4 strategies × 3 modes; full re-run with the tightened prompt | matrix DONE; re-run RUNNING | `eval/results/retrieval_matrix.md` |
+| 10 | README (setup, architecture, decisions, production path, AI usage, what next), screenshots | DRAFTED with results; opinion sections marked TODO for the user's own words | `README.md` |
+| 11 | Engineering log of defects found | 16 entries | `docs/ENGINEERING_LOG.md` |
 
 ## Open items for the user
 - `cd frontend && npm install` needs a reachable npm registry; the configured one (`ruby.intellectdesign.com`) does not resolve from here.
