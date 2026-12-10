@@ -1,0 +1,9 @@
+.venv
+data
+frontend/node_modules
+frontend/dist
+.git
+.pytest_cache
+.ruff_cache
+__pycache__
+*.egg-info

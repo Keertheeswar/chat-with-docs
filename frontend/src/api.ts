@@ -1,0 +1,134 @@
+// Thin typed client over the REST API. Streaming endpoints return server-sent events over a POST,
+// which EventSource cannot do, so they are read with fetch + ReadableStream.
+
+import type { Chunk, Collection, Conversation, Doc, DocumentMeta, EvalRun, GoldenInfo, Health, Message, ModelsInfo, UISettings } from './types'
+
+export class ApiError extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(path, init)
+  if (!response.ok) {
+    let detail = response.statusText
+    try {
+      const body = await response.json()
+      detail = typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail ?? body)
+    } catch {
+      /* keep the status text */
+    }
+    throw new ApiError(response.status, detail)
+  }
+  if (response.status === 204) return undefined as T
+  return (await response.json()) as T
+}
+
+const json = (method: string, body: unknown, headers: Record<string, string> = {}): RequestInit => ({
+  method,
+  headers: { 'content-type': 'application/json', ...headers },
+  body: JSON.stringify(body),
+})
+
+export const api = {
+  health: () => request<Health>('/api/health'),
+  models: () => request<ModelsInfo>('/api/models'),
+  testModel: (base_url: string, model: string, apiKey: string) =>
+    request<{ ok: boolean; error?: string; reply?: string; seconds?: number }>('/api/models/test', json('POST', { base_url, model }, keyHeader(apiKey))),
+
+  collections: () => request<Collection[]>('/api/collections'),
+  createCollection: (name: string) => request<Collection>('/api/collections', json('POST', { name })),
+  deleteCollection: (id: string) => request<void>(`/api/collections/${id}`, { method: 'DELETE' }),
+
+  documents: (collectionId: string) => request<Doc[]>(`/api/collections/${collectionId}/documents`),
+  document: (id: string) => request<Doc>(`/api/documents/${id}`),
+  chunks: (id: string) => request<Chunk[]>(`/api/documents/${id}/chunks`),
+  updateMetadata: (id: string, metadata: DocumentMeta) => request<Doc>(`/api/documents/${id}`, json('PATCH', { metadata })),
+  deleteDocument: (id: string) => request<void>(`/api/documents/${id}`, { method: 'DELETE' }),
+  upload: (collectionId: string, file: File, fields: Record<string, string>) => {
+    const form = new FormData()
+    form.append('file', file)
+    for (const [k, v] of Object.entries(fields)) form.append(k, v)
+    return request<Doc & { ingest: { chunk_count: number; pii_counts: Record<string, number>; flagged_chunks: number; ocr_pages: number[]; warnings: string[]; seconds: number } }>(
+      `/api/collections/${collectionId}/documents`,
+      { method: 'POST', body: form },
+    )
+  },
+
+  conversations: (collectionId: string) => request<Conversation[]>(`/api/collections/${collectionId}/conversations`),
+  createConversation: (collectionId: string) => request<Conversation>(`/api/collections/${collectionId}/conversations`, json('POST', {})),
+  conversation: (id: string) => request<Conversation & { messages: Message[] }>(`/api/conversations/${id}`),
+  deleteConversation: (id: string) => request<void>(`/api/conversations/${id}`, { method: 'DELETE' }),
+  feedback: (messageId: string, feedback: number | null) => request<{ feedback: number | null }>(`/api/messages/${messageId}/feedback`, json('POST', { feedback })),
+
+  golden: () => request<GoldenInfo[]>('/api/golden'),
+  evalRuns: (collectionId: string) => request<EvalRun[]>(`/api/collections/${collectionId}/eval/runs`),
+  evalRun: (id: string) => request<EvalRun>(`/api/eval/runs/${id}`),
+}
+
+function keyHeader(apiKey: string): Record<string, string> {
+  return apiKey ? { 'x-llm-api-key': apiKey } : {}
+}
+
+export function llmBody(s: UISettings) {
+  return {
+    base_url: s.llm.provider === 'custom' ? s.llm.base_url : null,
+    model: s.llm.model || null,
+    temperature: s.llm.temperature,
+    top_p: s.llm.top_p,
+    top_k: s.llm.provider === 'ollama' ? s.llm.top_k : null,
+    max_tokens: s.llm.max_tokens,
+  }
+}
+
+export function retrievalBody(s: UISettings) {
+  const filters: Record<string, unknown> = {}
+  if (s.retrieval.filters.category) filters.category = s.retrieval.filters.category
+  if (s.retrieval.filters.tags?.length) filters.tags = s.retrieval.filters.tags
+  return { mode: s.retrieval.mode, top_k: s.retrieval.top_k, filters: Object.keys(filters).length ? filters : null }
+}
+
+export type SSEHandler = (event: string, data: Record<string, unknown>) => void
+
+/** POST and read a text/event-stream response, calling onEvent for every event until the stream ends. */
+export async function stream(path: string, body: unknown, apiKey: string, onEvent: SSEHandler, signal?: AbortSignal): Promise<void> {
+  const response = await fetch(path, { ...json('POST', body, keyHeader(apiKey)), signal })
+  if (!response.ok || !response.body) {
+    let detail = response.statusText
+    try {
+      detail = (await response.json()).detail ?? detail
+    } catch {
+      /* ignore */
+    }
+    throw new ApiError(response.status, String(detail))
+  }
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    let index: number
+    while ((index = buffer.indexOf('\n\n')) !== -1) {
+      const block = buffer.slice(0, index)
+      buffer = buffer.slice(index + 2)
+      let event = 'message'
+      let data = '{}'
+      for (const line of block.split('\n')) {
+        if (line.startsWith('event: ')) event = line.slice(7)
+        else if (line.startsWith('data: ')) data = line.slice(6)
+      }
+      onEvent(event, JSON.parse(data))
+    }
+  }
+}
+
+export const ask = (conversationId: string, question: string, settings: UISettings, onEvent: SSEHandler, signal?: AbortSignal) =>
+  stream(`/api/conversations/${conversationId}/ask`, { question, retrieval: retrievalBody(settings), llm: llmBody(settings), mask_pii_in_answer: settings.mask_pii_in_answer }, settings.llm.api_key, onEvent, signal)
+
+export const runEval = (collectionId: string, golden: string, settings: UISettings, onEvent: SSEHandler, signal?: AbortSignal) =>
+  stream(`/api/collections/${collectionId}/eval`, { golden, retrieval: retrievalBody(settings), llm: llmBody(settings) }, settings.llm.api_key, onEvent, signal)

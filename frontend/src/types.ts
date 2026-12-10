@@ -1,0 +1,205 @@
+// Shapes returned by the API. Kept in one file so the backend's JSON and the UI's expectations are reviewed together.
+
+export interface Collection {
+  id: string
+  name: string
+  embedding_model: string
+  created_at: string
+  document_count: number
+  chunk_count: number
+}
+
+export interface DocumentMeta {
+  title?: string
+  category?: string
+  date?: string
+  tags?: string[]
+  [key: string]: string | string[] | undefined
+}
+
+export interface Doc {
+  id: string
+  collection_id: string
+  filename: string
+  title: string
+  content_type: string
+  size_bytes: number
+  strategy: string
+  chunk_size: number
+  overlap: number
+  pii_masked: boolean
+  pii_counts: Record<string, number>
+  metadata: DocumentMeta
+  pages: number | null
+  ocr_pages: number[]
+  chunk_count: number
+  flagged_chunks: number
+  warnings: string[]
+  status: string
+  error: string
+  created_at: string
+}
+
+export interface Chunk {
+  id: string
+  document_id: string
+  ordinal: number
+  page: number | null
+  section: string
+  kind: string
+  ocr: boolean
+  flagged: boolean
+  text: string
+  token_estimate: number
+}
+
+export interface Source {
+  n: number
+  chunk_id: string
+  document_id: string
+  filename: string
+  title: string
+  page: number | null
+  section: string
+  kind: string
+  text: string
+  score: number
+  why: string
+  flagged: boolean
+  cited: boolean
+}
+
+export interface Trace {
+  timings_ms: Record<string, number>
+  retrieval: Record<string, unknown>
+  llm: Record<string, unknown>
+  injection_in_question?: string[]
+  candidates?: number
+  context_chars?: number
+  prompt_chars?: number
+  best_similarity?: number | null
+  refused_by?: string | null
+  citations_removed?: number
+  pii_masked_in_answer?: Record<string, number>
+}
+
+export interface Message {
+  id: string
+  conversation_id: string
+  role: 'user' | 'assistant'
+  content: string
+  sources: Source[]
+  trace: Trace
+  settings: Record<string, unknown>
+  feedback: number | null
+  created_at: string
+  streaming?: boolean
+  stage?: string
+  error?: string
+}
+
+export interface Conversation {
+  id: string
+  collection_id: string
+  title: string
+  created_at: string
+  updated_at: string
+  message_count?: number
+  messages?: Message[]
+}
+
+export interface Health {
+  status: string
+  version: string
+  llm_base_url: string
+  llm_model: string
+  embedding_model: string
+  ollama_reachable: boolean
+  ocr_available: boolean
+  strategies: string[]
+  retrieval_modes: string[]
+  defaults: { context_budget_chars: number; min_relevance: number; history_turns: number; max_upload_mb: number }
+}
+
+export interface OllamaModel {
+  name: string
+  size_gb: number
+  family: string
+}
+
+export interface ModelsInfo {
+  default: { base_url: string; model: string }
+  ollama: OllamaModel[]
+}
+
+export interface GoldenInfo {
+  name: string
+  description: string
+  questions: number
+  file: string
+}
+
+export interface EvalResult {
+  id: string
+  question: string
+  answerable: boolean
+  tags: string[]
+  answer: string
+  refused: boolean
+  facts_total: number
+  facts_found: number
+  missing_facts: (string | string[])[]
+  cited_files: string[]
+  expected_sources: string[]
+  source_hit: boolean
+  leaked: string[]
+  correct: boolean
+  seconds: number
+}
+
+export interface EvalMetrics {
+  questions: number
+  accuracy_pct: number | null
+  answerable_accuracy_pct: number | null
+  fact_recall_pct: number | null
+  citation_hit_pct: number | null
+  false_refusal_pct: number | null
+  refusal_accuracy_pct: number | null
+  leaks: number
+  avg_seconds: number | null
+  by_tag: Record<string, { n: number; accuracy_pct: number }>
+}
+
+export interface EvalRun {
+  id: string
+  collection_id: string
+  golden_name: string
+  settings: { golden: string; retrieval: Record<string, unknown>; llm: Record<string, unknown> }
+  metrics: EvalMetrics
+  results?: EvalResult[]
+  created_at: string
+}
+
+// Settings chosen in the UI. The API key lives in memory only: it is sent as a header and never persisted.
+export interface LLMChoice {
+  provider: 'ollama' | 'custom'
+  base_url: string
+  model: string
+  api_key: string
+  temperature: number
+  top_p: number
+  top_k: number | null
+  max_tokens: number
+}
+
+export interface RetrievalChoice {
+  mode: 'hybrid' | 'vector' | 'keyword'
+  top_k: number
+  filters: { category?: string; tags?: string[] }
+}
+
+export interface UISettings {
+  llm: LLMChoice
+  retrieval: RetrievalChoice
+  mask_pii_in_answer: boolean
+}

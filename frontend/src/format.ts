@@ -1,0 +1,5 @@
+export const bytes = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`)
+export const ms = (n: number | undefined) => (n === undefined ? '-' : n < 1000 ? `${n} ms` : `${(n / 1000).toFixed(1)} s`)
+export const pct = (n: number | null | undefined) => (n === null || n === undefined ? '-' : `${n}%`)
+export const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+export const short = (s: string, n = 60) => (s.length > n ? s.slice(0, n - 1) + '…' : s)

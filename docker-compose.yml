@@ -1,0 +1,32 @@
+# One command brings up the app and a local Ollama. First start pulls the two models (about 5 GB).
+services:
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama:/root/.ollama
+    ports:
+      - "11434:11434"
+  models:
+    image: ollama/ollama:latest
+    depends_on: [ollama]
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["sleep 3 && ollama pull qwen2.5:7b && ollama pull nomic-embed-text"]
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    restart: "no"
+  app:
+    build: .
+    depends_on: [ollama]
+    ports:
+      - "8000:8000"
+    environment:
+      LLM_BASE_URL: http://ollama:11434/v1
+      LLM_MODEL: qwen2.5:7b
+      EMBEDDING_MODEL: nomic-embed-text
+      CORS_ORIGINS: http://localhost:8000
+      LOG_JSON: "true"
+    volumes:
+      - appdata:/data
+volumes:
+  ollama:
+  appdata:
