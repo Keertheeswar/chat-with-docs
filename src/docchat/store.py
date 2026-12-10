@@ -23,7 +23,7 @@ class VectorHit:
 class VectorStore(Protocol):
     def add(self, collection_id: str, ids: list[str], embeddings: list[list[float]], metadatas: list[dict]) -> None: ...
 
-    def query(self, collection_id: str, embedding: list[float], top_k: int, document_ids: list[str] | None = None) -> list[VectorHit]: ...
+    def query(self, collection_id: str, embedding: list[float], top_k: int, chunk_ids: list[str] | None = None) -> list[VectorHit]: ...
 
     def delete(self, collection_id: str, ids: list[str]) -> None: ...
 
@@ -43,13 +43,10 @@ class InMemoryStore:
         for id, emb, meta in zip(ids, embeddings, metadatas, strict=True):
             bucket[id] = (emb, meta)
 
-    def query(self, collection_id, embedding, top_k, document_ids=None) -> list[VectorHit]:
+    def query(self, collection_id, embedding, top_k, chunk_ids=None) -> list[VectorHit]:
         bucket = self._data.get(collection_id, {})
-        hits = [
-            VectorHit(id, cosine(embedding, emb))
-            for id, (emb, meta) in bucket.items()
-            if document_ids is None or meta.get("document_id") in document_ids
-        ]
+        allowed = None if chunk_ids is None else set(chunk_ids)
+        hits = [VectorHit(id, cosine(embedding, emb)) for id, (emb, _meta) in bucket.items() if allowed is None or id in allowed]
         return sorted(hits, key=lambda h: -h.similarity)[:top_k]
 
     def delete(self, collection_id, ids) -> None:
@@ -78,12 +75,13 @@ class ChromaStore:
         if ids:
             self._collection(collection_id).upsert(ids=ids, embeddings=embeddings, metadatas=metadatas)
 
-    def query(self, collection_id, embedding, top_k, document_ids=None) -> list[VectorHit]:
+    def query(self, collection_id, embedding, top_k, chunk_ids=None) -> list[VectorHit]:
         coll = self._collection(collection_id)
-        if coll.count() == 0 or (document_ids is not None and not document_ids):
+        if coll.count() == 0 or (chunk_ids is not None and not chunk_ids):
             return []
-        where = {"document_id": {"$in": document_ids}} if document_ids is not None else None
-        result = coll.query(query_embeddings=[embedding], n_results=min(top_k, coll.count()), where=where, include=["distances"])
+        # scope is a list of chunk ids (resolved from document + chunk metadata upstream); Chroma filters on ids before ranking
+        n = min(top_k, len(chunk_ids) if chunk_ids is not None else coll.count())
+        result = coll.query(query_embeddings=[embedding], n_results=n, ids=list(chunk_ids) if chunk_ids is not None else None, include=["distances"])
         ids, distances = result["ids"][0], (result.get("distances") or [[]])[0]
         return [VectorHit(id, 1.0 - float(d)) for id, d in zip(ids, distances, strict=True)]
 

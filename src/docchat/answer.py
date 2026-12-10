@@ -106,15 +106,25 @@ class AnswerEngine:
     def ask(self, request: AskRequest) -> Iterator[AnswerEvent]:
         """Yields stage/sources/token events and finally a ``done`` event carrying the answer, sources and trace."""
         trace: dict = {"timings_ms": {}, "retrieval": request.retrieval.public(), "llm": request.llm.public()}
+        t_start = time.perf_counter()
         check = check_question(request.question)
         if not check.ok:
             yield AnswerEvent("error", {"message": check.reason})
             return
         trace["injection_in_question"] = check.injection_phrases
 
-        yield AnswerEvent("stage", {"name": "retrieving"})
+        yield AnswerEvent("stage", {"name": "guarding", "ms": _ms(t_start), "detail": "question checked for injection phrases" + (f": {len(check.injection_phrases)} found" if check.injection_phrases else ""), "done": True})
+
         t0 = time.perf_counter()
-        hits = self.retriever.search(request.collection_id, request.question, request.retrieval)
+        steps = self.retriever.search_steps(request.collection_id, request.question, request.retrieval)
+        while True:
+            try:
+                step = next(steps)
+            except StopIteration as finished:
+                hits = finished.value
+                break
+            trace["timings_ms"][step.name] = step.ms
+            yield AnswerEvent("stage", {"name": step.name, "ms": step.ms, "detail": step.detail, "done": True})
         trace["timings_ms"]["retrieval"] = _ms(t0)
         trace["candidates"] = len(hits)
 
@@ -129,6 +139,7 @@ class AnswerEngine:
         trace["context_chars"] = sum(len(s.text) for s in sources)
         best = max((h.similarity for h in hits if h.similarity is not None), default=None)
         trace["best_similarity"] = round(best, 4) if best is not None else None
+        yield AnswerEvent("stage", {"name": "packing", "ms": 0, "detail": f"{len(sources)} passages fit the {self.settings.context_budget_chars}-character context budget", "done": True})
         yield AnswerEvent("sources", {"sources": [s.to_dict() for s in sources]})
 
         # Refusal gate: nothing retrieved, or the best vector match is weak, means the model would only guess.
@@ -140,7 +151,7 @@ class AnswerEngine:
             yield AnswerEvent("done", {"answer": REFUSAL, "sources": [s.to_dict() for s in sources], "trace": trace, "refused": True})
             return
 
-        yield AnswerEvent("stage", {"name": "generating"})
+        yield AnswerEvent("stage", {"name": "generating", "detail": f"{request.llm.model} is writing the answer", "done": False})
         messages = build_messages(request.question, sources, request.history, self.settings.history_turns)
         trace["prompt_chars"] = sum(len(m["content"]) for m in messages)
         t1 = time.perf_counter()

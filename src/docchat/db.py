@@ -15,23 +15,26 @@ from pathlib import Path
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS collections (
     id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, embedding_model TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS folders (
+    id TEXT PRIMARY KEY, collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+    parent_id TEXT, name TEXT NOT NULL, metadata TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS documents (
     id TEXT PRIMARY KEY, collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
     filename TEXT NOT NULL, title TEXT NOT NULL, content_type TEXT NOT NULL, size_bytes INTEGER NOT NULL,
     strategy TEXT NOT NULL, chunk_size INTEGER NOT NULL, overlap INTEGER NOT NULL, pii_masked INTEGER NOT NULL,
     pii_counts TEXT NOT NULL DEFAULT '{}', metadata TEXT NOT NULL DEFAULT '{}', pages INTEGER, ocr_pages TEXT NOT NULL DEFAULT '[]',
     chunk_count INTEGER NOT NULL DEFAULT 0, flagged_chunks INTEGER NOT NULL DEFAULT 0, warnings TEXT NOT NULL DEFAULT '[]',
-    status TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
+    status TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, folder_id TEXT);
 CREATE TABLE IF NOT EXISTS chunks (
     id TEXT PRIMARY KEY, document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
     collection_id TEXT NOT NULL, ordinal INTEGER NOT NULL, page INTEGER, section TEXT NOT NULL DEFAULT '',
     kind TEXT NOT NULL DEFAULT 'text', ocr INTEGER NOT NULL DEFAULT 0, flagged INTEGER NOT NULL DEFAULT 0,
-    text TEXT NOT NULL, embed_text TEXT NOT NULL, token_estimate INTEGER NOT NULL);
+    text TEXT NOT NULL, embed_text TEXT NOT NULL, token_estimate INTEGER NOT NULL, metadata TEXT NOT NULL DEFAULT '{}');
 CREATE INDEX IF NOT EXISTS chunks_by_collection ON chunks(collection_id);
 CREATE INDEX IF NOT EXISTS chunks_by_document ON chunks(document_id, ordinal);
 CREATE TABLE IF NOT EXISTS conversations (
     id TEXT PRIMARY KEY, collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
-    title TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+    title TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, document_ids TEXT NOT NULL DEFAULT '[]', folder_ids TEXT NOT NULL DEFAULT '[]');
 CREATE TABLE IF NOT EXISTS messages (
     id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
     role TEXT NOT NULL, content TEXT NOT NULL, sources TEXT NOT NULL DEFAULT '[]', trace TEXT NOT NULL DEFAULT '{}',
@@ -42,7 +45,7 @@ CREATE TABLE IF NOT EXISTS eval_runs (
     metrics TEXT NOT NULL, results TEXT NOT NULL, created_at TEXT NOT NULL);
 """
 
-JSON_COLUMNS = {"pii_counts", "metadata", "ocr_pages", "warnings", "sources", "trace", "settings", "metrics", "results"}
+JSON_COLUMNS = {"pii_counts", "metadata", "ocr_pages", "warnings", "sources", "trace", "settings", "metrics", "results", "document_ids", "folder_ids"}
 
 
 def now_iso() -> str:
@@ -61,7 +64,23 @@ class Database:
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._conn.execute("PRAGMA journal_mode = WAL")
         self._conn.executescript(SCHEMA)
+        self._migrate()
         self._lock = threading.RLock()
+
+    def _migrate(self) -> None:
+        """Columns added after the first release; CREATE TABLE IF NOT EXISTS does not touch an existing table."""
+        chunk_columns = {r[1] for r in self._conn.execute("PRAGMA table_info(chunks)").fetchall()}
+        if "metadata" not in chunk_columns:
+            self._conn.execute("ALTER TABLE chunks ADD COLUMN metadata TEXT NOT NULL DEFAULT '{}'")
+        conv_columns = {r[1] for r in self._conn.execute("PRAGMA table_info(conversations)").fetchall()}
+        if "document_ids" not in conv_columns:
+            self._conn.execute("ALTER TABLE conversations ADD COLUMN document_ids TEXT NOT NULL DEFAULT '[]'")
+        if "folder_ids" not in conv_columns:
+            self._conn.execute("ALTER TABLE conversations ADD COLUMN folder_ids TEXT NOT NULL DEFAULT '[]'")
+        doc_columns = {r[1] for r in self._conn.execute("PRAGMA table_info(documents)").fetchall()}
+        if "folder_id" not in doc_columns:
+            self._conn.execute("ALTER TABLE documents ADD COLUMN folder_id TEXT")
+        self._conn.commit()
 
     def close(self) -> None:
         self._conn.close()
@@ -114,6 +133,38 @@ class Database:
     def delete_collection(self, id: str) -> None:
         self.execute("DELETE FROM collections WHERE id = ?", (id,))
 
+    # ------------------------------------------------------------------ folders
+
+    def create_folder(self, id: str, collection_id: str, name: str, parent_id: str | None, metadata: dict) -> dict:
+        self.execute("INSERT INTO folders VALUES (?,?,?,?,?,?)", (id, collection_id, parent_id, name, json.dumps(metadata), now_iso()))
+        return self.get_folder(id)  # type: ignore[return-value]
+
+    def get_folder(self, id: str) -> dict | None:
+        return self.one("SELECT * FROM folders WHERE id = ?", (id,))
+
+    def list_folders(self, collection_id: str) -> list[dict]:
+        return self.query(
+            "SELECT f.*, (SELECT COUNT(*) FROM documents d WHERE d.folder_id = f.id) AS document_count "
+            "FROM folders f WHERE collection_id = ? ORDER BY name COLLATE NOCASE",
+            (collection_id,),
+        )
+
+    def update_folder(self, id: str, **fields: object) -> None:
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        values = [json.dumps(v) if k in JSON_COLUMNS else v for k, v in fields.items()]
+        self.execute(f"UPDATE folders SET {sets} WHERE id = ?", [*values, id])
+
+    def delete_folder(self, id: str) -> None:
+        """Documents and sub-folders move up to the parent; nothing is lost by deleting a folder."""
+        folder = self.get_folder(id)
+        if folder is None:
+            return
+        with self._lock:
+            self._conn.execute("UPDATE documents SET folder_id = ? WHERE folder_id = ?", (folder["parent_id"], id))
+            self._conn.execute("UPDATE folders SET parent_id = ? WHERE parent_id = ?", (folder["parent_id"], id))
+            self._conn.execute("DELETE FROM folders WHERE id = ?", (id,))
+            self._conn.commit()
+
     # ------------------------------------------------------------------ documents and chunks
 
     def insert_document(self, row: dict) -> None:
@@ -135,8 +186,21 @@ class Database:
     def delete_document(self, id: str) -> None:
         self.execute("DELETE FROM documents WHERE id = ?", (id,))
 
+    CHUNK_COLUMNS = ("id", "document_id", "collection_id", "ordinal", "page", "section", "kind", "ocr", "flagged", "text", "embed_text", "token_estimate")
+
     def insert_chunks(self, rows: list[tuple]) -> None:
-        self.executemany("INSERT INTO chunks VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+        """Rows follow CHUNK_COLUMNS; chunk metadata starts empty and is edited later from the document page."""
+        self.executemany(f"INSERT INTO chunks ({', '.join(self.CHUNK_COLUMNS)}) VALUES ({', '.join('?' * len(self.CHUNK_COLUMNS))})", rows)
+
+    def get_chunk(self, id: str) -> dict | None:
+        return self.one("SELECT * FROM chunks WHERE id = ?", (id,))
+
+    def update_chunk_metadata(self, id: str, metadata: dict) -> None:
+        self.execute("UPDATE chunks SET metadata = ? WHERE id = ?", (json.dumps(metadata), id))
+
+    def chunk_scope_rows(self, collection_id: str) -> list[dict]:
+        """Only what scope resolution needs: id, document and chunk metadata. Text stays on disk."""
+        return self.query("SELECT id, document_id, metadata FROM chunks WHERE collection_id = ?", (collection_id,))
 
     def chunks_for_document(self, document_id: str) -> list[dict]:
         return self.query("SELECT * FROM chunks WHERE document_id = ? ORDER BY ordinal", (document_id,))
@@ -155,10 +219,16 @@ class Database:
 
     # ------------------------------------------------------------------ conversations and messages
 
-    def create_conversation(self, id: str, collection_id: str, title: str) -> dict:
+    def create_conversation(self, id: str, collection_id: str, title: str, document_ids: list[str] | None = None, folder_ids: list[str] | None = None) -> dict:
         ts = now_iso()
-        self.execute("INSERT INTO conversations VALUES (?,?,?,?,?)", (id, collection_id, title, ts, ts))
+        self.execute("INSERT INTO conversations (id, collection_id, title, created_at, updated_at, document_ids, folder_ids) VALUES (?,?,?,?,?,?,?)",
+                     (id, collection_id, title, ts, ts, json.dumps(document_ids or []), json.dumps(folder_ids or [])))
         return self.get_conversation(id)  # type: ignore[return-value]
+
+    def update_conversation(self, id: str, **fields: object) -> None:
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        values = [json.dumps(v) if k in JSON_COLUMNS else v for k, v in fields.items()]
+        self.execute(f"UPDATE conversations SET {sets} WHERE id = ?", [*values, id])
 
     def get_conversation(self, id: str) -> dict | None:
         return self.one("SELECT * FROM conversations WHERE id = ?", (id,))

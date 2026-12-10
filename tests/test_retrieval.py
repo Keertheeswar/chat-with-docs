@@ -43,9 +43,10 @@ def test_document_scope_limits_results(ctx, handbook, tmp_path):
     other = tmp_path / "other.md"
     other.write_text("# Cafeteria\n\nThe cafeteria serves lunch from 12:30 to 14:00 and hotel-style breakfast on Fridays.", encoding="utf-8")
     r2 = ingest_handbook(ctx, other)
-    hits = ctx.retriever.search("col_1", "hotel breakfast lunch", RetrievalSettings(top_k=5, document_ids=(r2.document_id,)))
+    scope = tuple(ctx.db.chunk_ids_for_document(r2.document_id))
+    hits = ctx.retriever.search("col_1", "hotel breakfast lunch", RetrievalSettings(top_k=5, chunk_ids=scope))
     assert hits and all(h.chunk["document_id"] == r2.document_id for h in hits)
-    assert ctx.retriever.search("col_1", "hotel", RetrievalSettings(top_k=5, document_ids=())) == []
+    assert ctx.retriever.search("col_1", "hotel", RetrievalSettings(top_k=5, chunk_ids=())) == []
 
 
 def test_contextual_header_and_flagging(ctx, tmp_path):

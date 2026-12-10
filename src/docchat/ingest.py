@@ -30,6 +30,7 @@ class IngestOptions:
     mask_pii: bool = True
     ocr: bool = True
     metadata: dict | None = None  # user-supplied: title, category, tags, date, free key/values
+    folder_id: str | None = None  # where the document lives in the knowledge garden; None = root of the collection
 
 
 @dataclass
@@ -61,7 +62,7 @@ class Ingestor:
             "id": document_id, "collection_id": collection_id, "filename": filename, "title": metadata.get("title") or path.stem,
             "content_type": content_type, "size_bytes": path.stat().st_size, "strategy": options.chunking.strategy,
             "chunk_size": options.chunking.chunk_size, "overlap": options.chunking.overlap, "pii_masked": int(options.mask_pii),
-            "metadata": metadata, "status": "processing", "created_at": now_iso(),
+            "metadata": metadata, "status": "processing", "created_at": now_iso(), "folder_id": options.folder_id,
         })
         try:
             result = self._run(collection_id, document_id, path, options, metadata)

@@ -100,6 +100,74 @@ def test_ask_with_metadata_filters_scopes_retrieval(client, collection, handbook
     assert done["refused"] and done["sources"] == []
 
 
+def test_chunk_metadata_scopes_a_single_chunk(client, collection, handbook, fake_llm):
+    doc = upload(client, collection["id"], handbook)  # no document metadata at all
+    chunks = client.get(f"/api/documents/{doc['id']}/chunks").json()
+    assert all(c["metadata"] == {} for c in chunks)
+    target = next(c for c in chunks if "hotel" in c["text"].lower())
+    r = client.patch(f"/api/chunks/{target['id']}", json={"metadata": {"Category": "Travel", "tags": "rates, Hotel", "title": "ignored"}})
+    assert r.status_code == 200
+    assert r.json()["metadata"] == {"category": "Travel", "tags": ["hotel", "rates"]}
+    assert client.get(f"/api/collections/{collection['id']}/facets").json()["categories"] == [{"value": "Travel", "chunks": 1}]
+
+    conv = client.post(f"/api/collections/{collection['id']}/conversations", json={"title": "x"}).json()
+    r = client.post(f"/api/conversations/{conv['id']}/ask", json={"question": "leave days per month", "retrieval": {"filters": {"category": "travel"}}})
+    sources = next(d for n, d in sse_events(r.text) if n == "sources")["sources"]
+    assert [s["chunk_id"] for s in sources] == [target["id"]]  # only the tagged chunk is searchable in that scope
+    done = sse_events(r.text)[-1][1]
+    assert done["message"]["trace"]["retrieval"]["scope_chunks"] == 1
+    assert client.patch("/api/chunks/chk_missing", json={"metadata": {}}).status_code == 404
+
+
+def test_conversation_knowledge_selection_scopes_every_question(client, collection, handbook, tmp_path, fake_llm):
+    upload(client, collection["id"], handbook)
+    other = tmp_path / "it.md"
+    other.write_text("# IT policy\n\nPasswords must be 12 characters and rotate every 90 days.", encoding="utf-8")
+    it_doc = upload(client, collection["id"], other)
+    r = client.post(f"/api/collections/{collection['id']}/conversations", json={"title": "IT only", "document_ids": [it_doc["id"]]})
+    assert r.status_code == 201 and r.json()["document_ids"] == [it_doc["id"]]
+    conv = r.json()
+    r = client.post(f"/api/conversations/{conv['id']}/ask", json={"question": "hotel limit per night"})
+    sources = next(d for n, d in sse_events(r.text) if n == "sources")["sources"]
+    assert sources and all(s["filename"] == "it.md" for s in sources)
+    stages = [d["name"] for n, d in sse_events(r.text) if n == "stage"]
+    assert stages[:6] == ["guarding", "embedding", "vector_search", "keyword_search", "fusing", "packing"]
+    # widen the chat to everything and the handbook comes back
+    assert client.patch(f"/api/conversations/{conv['id']}", json={"document_ids": []}).json()["document_ids"] == []
+    r = client.post(f"/api/conversations/{conv['id']}/ask", json={"question": "hotel limit per night"})
+    sources = next(d for n, d in sse_events(r.text) if n == "sources")["sources"]
+    assert any(s["filename"] != "it.md" for s in sources)
+    assert client.patch(f"/api/conversations/{conv['id']}", json={"document_ids": ["doc_nope"]}).status_code == 422
+
+
+def test_folders_carry_metadata_and_scope_chats(client, collection, handbook, tmp_path, fake_llm):
+    cid = collection["id"]
+    hr = client.post(f"/api/collections/{cid}/folders", json={"name": "HR", "metadata": {"category": "HR", "tags": "policy"}}).json()
+    leave = client.post(f"/api/collections/{cid}/folders", json={"name": "Leave", "parent_id": hr["id"], "metadata": {"tags": ["leave"]}}).json()
+    assert client.post(f"/api/collections/{cid}/folders", json={"name": "x", "parent_id": "fld_nope"}).status_code == 422
+    doc = upload(client, cid, handbook, folder_id=leave["id"])
+    assert doc["folder_id"] == leave["id"]
+    other = tmp_path / "it.md"
+    other.write_text("# IT policy\n\nPasswords must be 12 characters and rotate every 90 days.", encoding="utf-8")
+    it_doc = upload(client, cid, other)
+    # facets see the inherited folder metadata
+    facets = client.get(f"/api/collections/{cid}/facets").json()
+    assert facets["categories"] == [{"value": "HR", "chunks": doc["chunk_count"]}]
+    assert [t["value"] for t in facets["tags"]] == ["leave", "policy"]
+    # a chat on the HR folder (sub-folders included) never sees the IT document
+    conv = client.post(f"/api/collections/{cid}/conversations", json={"folder_ids": [hr["id"]]}).json()
+    r = client.post(f"/api/conversations/{conv['id']}/ask", json={"question": "password rotation"})
+    sources = next(d for n, d in sse_events(r.text) if n == "sources")["sources"]
+    assert sources and all(s["document_id"] == doc["id"] for s in sources)
+    # move the document to the root, change the folder tree, delete a folder: documents survive
+    assert client.patch(f"/api/documents/{doc['id']}", json={"move_to_root": True}).json()["folder_id"] is None
+    assert client.patch(f"/api/folders/{hr['id']}", json={"parent_id": leave["id"]}).status_code == 422  # cannot nest inside own child
+    assert client.delete(f"/api/folders/{hr['id']}").status_code == 204
+    folders = client.get(f"/api/collections/{cid}/folders").json()
+    assert [f["id"] for f in folders] == [leave["id"]] and folders[0]["parent_id"] is None
+    assert client.get(f"/api/documents/{it_doc['id']}").status_code == 200
+
+
 def test_model_errors_are_reported_as_events(client, collection, handbook, fake_llm):
     from docchat.llm import LLMError
 

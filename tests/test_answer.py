@@ -18,7 +18,9 @@ def test_answer_streams_sources_then_tokens_and_marks_cited(ctx, handbook, fake_
     fake_llm.answer = "Employees accrue 1.5 days per month [1]. The cap is 30 days [1]. Invented [9]."
     events, done = run(ctx, "How much leave accrues per month?")
     types = [e.type for e in events]
-    assert types[:3] == ["stage", "sources", "stage"] and "token" in types and types[-1] == "done"
+    assert types[0] == "stage" and "sources" in types and "token" in types and types[-1] == "done"
+    assert [e.data["name"] for e in events if e.type == "stage"] == ["guarding", "embedding", "vector_search", "keyword_search", "fusing", "packing", "generating"]
+    assert types.index("sources") > types.index("stage") and types[types.index("sources") + 1] == "stage"  # packing → sources → generating
     assert "[9]" not in done["answer"] and done["refused"] is False
     assert done["sources"][0]["cited"] is True
     assert done["trace"]["citations_removed"] == 1

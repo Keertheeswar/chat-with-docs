@@ -9,6 +9,8 @@ hybrid) exists so the evaluation can show the difference on the same golden set.
 from __future__ import annotations
 
 import re
+import time
+from collections.abc import Generator
 from dataclasses import dataclass, field
 
 from rank_bm25 import BM25Plus
@@ -33,7 +35,7 @@ class RetrievalSettings:
     top_k: int = 5  # chunks handed to the model; more = more recall, more latency, more noise
     candidates: int = 20  # depth of each ranked list before fusion
     rrf_k: int = 60  # standard RRF constant; higher flattens the difference between rank 1 and rank 10
-    document_ids: tuple[str, ...] | None = None  # scope: only these documents (metadata filter resolved upstream)
+    chunk_ids: tuple[str, ...] | None = None  # scope: only these chunks (document + chunk metadata filters resolved upstream)
 
     def __post_init__(self) -> None:
         if self.mode not in MODES:
@@ -42,7 +44,20 @@ class RetrievalSettings:
             raise ValueError("top_k must be between 1 and 20")
 
     def public(self) -> dict:
-        return {"mode": self.mode, "top_k": self.top_k, "candidates": self.candidates, "rrf_k": self.rrf_k, "document_ids": list(self.document_ids or [])}
+        return {"mode": self.mode, "top_k": self.top_k, "candidates": self.candidates, "rrf_k": self.rrf_k, "scope_chunks": None if self.chunk_ids is None else len(self.chunk_ids)}
+
+
+@dataclass(frozen=True)
+class Step:
+    """One finished retrieval stage: its name, how long it took and a one-line summary for the UI."""
+
+    name: str
+    ms: int
+    detail: str
+
+
+def _ms(t0: float) -> int:
+    return int((time.perf_counter() - t0) * 1000)
 
 
 @dataclass
@@ -109,19 +124,38 @@ class Retriever:
         return self._keyword[collection_id]
 
     def search(self, collection_id: str, query: str, settings: RetrievalSettings) -> list[Retrieved]:
-        doc_ids = list(settings.document_ids) if settings.document_ids is not None else None
-        allowed = None
-        if doc_ids is not None:
-            allowed = {c["id"] for c in self.db.chunks_for_collection(collection_id) if c["document_id"] in doc_ids}
+        """Run the whole pipeline; see ``search_steps`` for the version that reports progress."""
+        steps = self.search_steps(collection_id, query, settings)
+        try:
+            while True:
+                next(steps)
+        except StopIteration as done:
+            return done.value
+
+    def search_steps(self, collection_id: str, query: str, settings: RetrievalSettings) -> Generator[Step, None, list[Retrieved]]:
+        """Generator form of ``search``: yields a Step as each stage finishes, so the UI can show live progress.
+
+        Stages, in order: embed the question (vector/hybrid), vector search, keyword search (keyword/hybrid), then
+        fuse the ranked lists with RRF. The final hits are the generator's return value.
+        """
+        scope = list(settings.chunk_ids) if settings.chunk_ids is not None else None
+        allowed = set(scope) if scope is not None else None
 
         vector_hits = []
         if settings.mode in ("hybrid", "vector"):
+            t = time.perf_counter()
             [embedding] = self.embedder.embed([query])
-            vector_hits = self.store.query(collection_id, embedding, settings.candidates, doc_ids)
+            yield Step("embedding", _ms(t), f"question embedded with {getattr(self.embedder, 'model', 'embedder')}")
+            t = time.perf_counter()
+            vector_hits = self.store.query(collection_id, embedding, settings.candidates, scope)
+            yield Step("vector_search", _ms(t), f"{len(vector_hits)} nearest chunks by cosine similarity")
         keyword_hits = []
         if settings.mode in ("hybrid", "keyword"):
+            t = time.perf_counter()
             keyword_hits = self.keyword_index(collection_id).search(query, settings.candidates, allowed)
+            yield Step("keyword_search", _ms(t), f"{len(keyword_hits)} chunks share a query term (BM25)")
 
+        t = time.perf_counter()
         fused: dict[str, Retrieved] = {}
 
         def touch(chunk_id: str) -> Retrieved:
@@ -145,4 +179,6 @@ class Retriever:
             if r.chunk["id"] in rows:  # a vector hit whose row was deleted is simply skipped
                 r.chunk = rows[r.chunk["id"]]
                 out.append(r)
+        how = "reciprocal rank fusion" if settings.mode == "hybrid" else "single ranked list"
+        yield Step("fusing", _ms(t), f"{len(fused)} candidates → top {len(out)} by {how}")
         return out
