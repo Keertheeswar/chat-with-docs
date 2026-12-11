@@ -1,7 +1,7 @@
 // Thin typed client over the REST API. Streaming endpoints return server-sent events over a POST,
 // which EventSource cannot do, so they are read with fetch + ReadableStream.
 
-import type { Chunk, Collection, Conversation, Doc, DocumentMeta, EvalRun, Facets, Folder, GoldenInfo, Health, Message, ModelsInfo, UISettings } from './types'
+import type { AskEvent, Chunk, Collection, Conversation, Doc, DocumentMeta, EvalEvent, EvalRun, Facets, Folder, GoldenInfo, Health, Message, ModelsInfo, UISettings } from './types'
 
 export class ApiError extends Error {
   status: number
@@ -111,7 +111,7 @@ export function retrievalBody(s: UISettings) {
   return { mode: s.retrieval.mode, top_k: s.retrieval.top_k, filters: Object.keys(filters).length ? filters : null }
 }
 
-export type SSEHandler = (event: string, data: Record<string, unknown>) => void
+type SSEHandler = (event: string, data: unknown) => void
 
 /** POST and read a text/event-stream response, calling onEvent for every event until the stream ends. */
 export async function stream(path: string, body: unknown, apiKey: string, onEvent: SSEHandler, signal?: AbortSignal): Promise<void> {
@@ -147,8 +147,11 @@ export async function stream(path: string, body: unknown, apiKey: string, onEven
   }
 }
 
-export const ask = (conversationId: string, question: string, settings: UISettings, onEvent: SSEHandler, signal?: AbortSignal) =>
-  stream(`/api/conversations/${conversationId}/ask`, { question, retrieval: retrievalBody(settings), llm: llmBody(settings), reveal_pii: settings.reveal_pii }, settings.llm.api_key, onEvent, signal)
+/** Ask a question; `onEvent` receives the typed stream events. The cast is the one place the wire format meets the types. */
+export const ask = (conversationId: string, question: string, settings: UISettings, onEvent: (e: AskEvent) => void, signal?: AbortSignal) =>
+  stream(`/api/conversations/${conversationId}/ask`, { question, retrieval: retrievalBody(settings), llm: llmBody(settings), reveal_pii: settings.reveal_pii }, settings.llm.api_key,
+    (event, data) => onEvent({ event, data } as AskEvent), signal)
 
-export const runEval = (collectionId: string, golden: string, settings: UISettings, onEvent: SSEHandler, signal?: AbortSignal) =>
-  stream(`/api/collections/${collectionId}/eval`, { golden, retrieval: retrievalBody(settings), llm: llmBody(settings) }, settings.llm.api_key, onEvent, signal)
+export const runEval = (collectionId: string, golden: string, settings: UISettings, onEvent: (e: EvalEvent) => void, signal?: AbortSignal) =>
+  stream(`/api/collections/${collectionId}/eval`, { golden, retrieval: retrievalBody(settings), llm: llmBody(settings) }, settings.llm.api_key,
+    (event, data) => onEvent({ event, data } as EvalEvent), signal)

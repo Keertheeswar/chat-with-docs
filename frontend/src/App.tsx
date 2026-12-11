@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, ask } from './api'
+import { api } from './api'
 import { useSettings } from './settings'
 import { AgentRail } from './components/AgentRail'
 import { AgentSetup } from './components/AgentSetup'
@@ -15,7 +15,9 @@ import { SourcesPanel } from './components/SourcesPanel'
 import { TopBar, type Page } from './components/TopBar'
 import { UploadDialog, type UploadFields } from './components/UploadDialog'
 import { sentenceFor } from './highlight'
-import type { Collection, Conversation, Doc, DocumentMeta, Facets, Folder, Health, Message, ModelsInfo, Source, Stage, Trace } from './types'
+import { useLiveAnswers } from './hooks/useLiveAnswers'
+import { useToast } from './hooks/useToast'
+import type { Collection, Conversation, Doc, DocumentMeta, Facets, Folder, Health, Message, ModelsInfo } from './types'
 
 export default function App() {
   const [health, setHealth] = useState<Health | null>(null)
@@ -39,22 +41,16 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null)
   const [flashN, setFlashN] = useState<number | null>(null)
-  const [toast, setToast] = useState<{ text: string; error: boolean } | null>(null)
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [settings, updateSettings] = useSettings()
-  // Answers in flight, by chat. An answer keeps streaming after the user opens another chat: every event lands in
-  // its entry here and is mirrored to the screen only while its chat is the open one.
-  interface Live { user: Message; assistant: Message; abort: AbortController }
-  const live = useRef(new Map<string, Live>())
-  const [liveIds, setLiveIds] = useState<string[]>([])
-  const currentConv = useRef<string | null>(null)
-  useEffect(() => { currentConv.current = conversationId }, [conversationId])
-  const busy = conversationId !== null && liveIds.includes(conversationId)
-
-  const notify = useCallback((text: string, error = false) => {
-    setToast({ text, error })
-    setTimeout(() => setToast(null), error ? 6000 : 3000)
-  }, [])
-  const fail = useCallback((e: unknown) => notify((e as Error).message || String(e), true), [notify])
+  const { toast, notify, fail } = useToast()
+  const refreshConversations = useCallback((id: string) => api.conversations(id).then(setConversations).catch(() => undefined), [])
+  const onAnswerFinished = useCallback(() => { if (collectionId) refreshConversations(collectionId) }, [collectionId, refreshConversations])
+  const liveAnswers = useLiveAnswers({ currentConversationId: conversationId, setMessages, onStarted: setSelectedMessageId, onFinished: onAnswerFinished })
+  const busy = liveAnswers.isLive(conversationId)
+  // Replies to a chat selection that is no longer the latest are dropped, so switching chats quickly cannot show
+  // one chat's messages under another chat's title.
+  const selectSeq = useRef(0)
 
   useEffect(() => { document.documentElement.setAttribute('data-theme', settings.theme) }, [settings.theme])
 
@@ -78,7 +74,7 @@ export default function App() {
     api.health().then(setHealth).catch(() => notify('The API is not reachable. Start it with: docchat serve', true))
     api.models().then(setModels).catch(() => undefined)
     loadCollections().catch(fail)
-  }, [])
+  }, [notify, fail, loadCollections])
 
   useEffect(() => {
     if (!collectionId) {
@@ -92,17 +88,17 @@ export default function App() {
     setOpenDocId(null)
     setSetup(false)
     loadCollection(collectionId).catch(fail)
-  }, [collectionId])
+  }, [collectionId, loadCollection, fail])
 
   async function selectConversation(id: string) {
+    const seq = ++selectSeq.current
     try {
       const conv = await api.conversation(id)
+      if (seq !== selectSeq.current) return
       setConversationId(id)
       setSetup(false)
       setConversations((cs) => cs.map((c) => (c.id === id ? { ...c, ...conv, messages: undefined } : c)))
-      // an answer still streaming for this chat is shown on top of what the server has saved so far
-      const entry = live.current.get(id)
-      const shown = entry ? [...conv.messages.filter((m) => m.id !== entry.user.id && m.id !== entry.assistant.id), entry.user, entry.assistant] : conv.messages
+      const shown = liveAnswers.overlay(id, conv.messages) // an answer still streaming for this chat sits on top of what is saved
       setMessages(shown)
       const last = [...shown].reverse().find((m) => m.role === 'assistant')
       setSelectedMessageId(last?.id ?? null)
@@ -194,7 +190,7 @@ export default function App() {
   }
   async function deleteConversation(id: string) {
     try {
-      live.current.get(id)?.abort.abort()
+      liveAnswers.stop(id)
       await api.deleteConversation(id)
       setConversations(conversations.filter((c) => c.id !== id))
       if (conversationId === id) { setConversationId(null); setMessages([]) }
@@ -208,39 +204,8 @@ export default function App() {
     } catch (e) { fail(e) }
   }
 
-  async function sendQuestion(question: string) {
-    const convId = conversationId
-    if (!convId || !collectionId || live.current.has(convId)) return
-    const user: Message = { id: `pending-user-${convId}`, conversation_id: convId, role: 'user', content: question, sources: [], trace: {} as Trace, settings: {}, feedback: null, created_at: new Date().toISOString() }
-    const assistant: Message = { ...user, id: `pending-assistant-${convId}`, role: 'assistant', content: '', streaming: true, stages: [] }
-    const entry: Live = { user, assistant, abort: new AbortController() }
-    live.current.set(convId, entry)
-    setLiveIds((ids) => [...ids, convId])
-    setMessages((m) => [...m, user, assistant])
-    const show = (prevId: string, next: Message) => { if (currentConv.current === convId) setMessages((ms) => ms.map((m) => (m.id === prevId ? next : m))) }
-    const patch = (update: (m: Message) => Message) => { const prev = entry.assistant; entry.assistant = update(prev); show(prev.id, entry.assistant) }
-    try {
-      await ask(convId, question, settings, (event, data) => {
-        if (event === 'start') {
-          const ids = data as { user_message_id: string; assistant_message_id: string }
-          const prevUser = entry.user
-          entry.user = { ...prevUser, id: ids.user_message_id }
-          show(prevUser.id, entry.user)
-          patch((m) => ({ ...m, id: ids.assistant_message_id }))
-          if (currentConv.current === convId) setSelectedMessageId(ids.assistant_message_id)
-        } else if (event === 'stage') patch((m) => ({ ...m, stages: [...(m.stages ?? []), data as unknown as Stage] }))
-        else if (event === 'sources') patch((m) => ({ ...m, sources: data.sources as Source[] }))
-        else if (event === 'token') patch((m) => ({ ...m, content: m.content + (data.text as string) }))
-        else if (event === 'done') patch(() => ({ ...(data.message as Message), streaming: false }))
-        else if (event === 'error') patch((m) => ({ ...m, streaming: false, error: String(data.message) }))
-      }, entry.abort.signal)
-    } catch (e) {
-      if ((e as Error).name === 'AbortError') patch((m) => ({ ...m, streaming: false, content: m.content || '(stopped)' }))
-      else patch((m) => ({ ...m, streaming: false, error: (e as Error).message }))
-    }
-    live.current.delete(convId)
-    setLiveIds((ids) => ids.filter((i) => i !== convId))
-    api.conversations(collectionId).then((cs) => setConversations(cs)).catch(() => undefined)
+  function sendQuestion(question: string) {
+    if (conversationId && collectionId) liveAnswers.send(conversationId, question, settings)
   }
 
   async function feedback(id: string, value: number | null) {
@@ -251,7 +216,8 @@ export default function App() {
     setSelectedMessageId(message.id)
     setSourcesOpen(true)
     setFlashN(n)
-    setTimeout(() => setFlashN(null), 1500)
+    if (flashTimer.current) clearTimeout(flashTimer.current)
+    flashTimer.current = setTimeout(() => setFlashN(null), 1500)
     const source = message.sources.find((s) => s.n === n)
     const doc = source && documents.find((d) => d.id === source.document_id)
     if (source && doc) setViewer({ doc, chunkId: source.chunk_id, sentence: sentenceFor(message.content, n), page: source.page })
@@ -260,11 +226,12 @@ export default function App() {
   const garden = collections.find((c) => c.id === collectionId) ?? null
   const conversation = conversations.find((c) => c.id === conversationId) ?? null
   // The composer's filter chips follow the open chat's knowledge: a chat on one document is not offered the whole garden.
-  const scopeKey = JSON.stringify([conversation?.folder_ids ?? [], conversation?.document_ids ?? []])
+  // The scope is compared by value, so a refreshed conversation list with the same scope does not refetch.
+  const scopeKey = conversation ? JSON.stringify({ folder_ids: conversation.folder_ids, document_ids: conversation.document_ids }) : ''
   useEffect(() => {
-    if (collectionId && page === 'agents') loadFacets(collectionId, conversation ? { folder_ids: conversation.folder_ids, document_ids: conversation.document_ids } : undefined)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [collectionId, conversationId, scopeKey, page, loadFacets])
+    if (collectionId && page === 'agents') loadFacets(collectionId, scopeKey ? (JSON.parse(scopeKey) as { folder_ids: string[]; document_ids: string[] }) : undefined)
+  }, [collectionId, scopeKey, page, loadFacets])
+  useEffect(() => () => { if (flashTimer.current) clearTimeout(flashTimer.current) }, [])
   const selectedMessage = messages.find((m) => m.id === selectedMessageId) ?? null
   const openDoc = openDocId ? documents.find((d) => d.id === openDocId) ?? null : null
   const scopeLabel = !conversation ? 'no chat' : (conversation.folder_ids?.length || conversation.document_ids?.length)
@@ -275,7 +242,7 @@ export default function App() {
     <ChatPanel
       conversation={conversation} messages={messages} busy={busy} settings={settings} facets={facets} health={health} models={models}
       selectedMessageId={selectedMessageId} scopeLabel={scopeLabel}
-      onAsk={sendQuestion} onStop={() => conversationId && live.current.get(conversationId)?.abort.abort()}
+      onAsk={sendQuestion} onStop={() => conversationId && liveAnswers.stop(conversationId)}
       onSelectMessage={(id) => { setSelectedMessageId(id); setSourcesOpen(true) }}
       onCite={openCitation} onFeedback={feedback} onSettings={updateSettings} onNewChat={newConversation} onRename={(title) => patchConversation({ title })}
       onKnowledge={() => setSetup(true)} sourcesOpen={sourcesOpen} onToggleSources={() => setSourcesOpen((v) => !v)}
@@ -319,7 +286,7 @@ export default function App() {
         )}
         {page === 'agents' && (
           <div className={`agents ${sourcesOpen && conversation && !setup ? 'with-side' : ''}`}>
-            <AgentRail conversations={conversations} conversationId={conversationId} liveIds={liveIds} onSelect={selectConversation} onNew={newConversation} onDelete={deleteConversation} />
+            <AgentRail conversations={conversations} conversationId={conversationId} liveIds={liveAnswers.liveIds} onSelect={selectConversation} onNew={newConversation} onDelete={deleteConversation} />
             {conversation && setup ? (
               <AgentSetup key={conversation.id} conversation={conversation} folders={folders} documents={documents} onStart={startChat}
                 onCancel={messages.length ? () => setSetup(false) : null} />

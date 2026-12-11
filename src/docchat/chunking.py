@@ -177,6 +177,7 @@ def _table_chunks(block: Block, config: ChunkingConfig) -> list[Chunk]:
 def _recursive_over(blocks: list[Block], config: ChunkingConfig) -> list[Chunk]:
     chunks: list[Chunk] = []
     current: Chunk | None = None
+    heading = ""  # a heading waiting for its body: it prefixes the next chunk and is never a chunk of its own
 
     def flush() -> None:
         nonlocal current
@@ -184,17 +185,25 @@ def _recursive_over(blocks: list[Block], config: ChunkingConfig) -> list[Chunk]:
             chunks.append(current)
         current = None
 
+    def take_heading(text: str) -> str:
+        nonlocal heading
+        out = f"{heading}\n\n{text}" if heading else text
+        heading = ""
+        return out
+
     for block in blocks:
         text = block.text.strip()
         if not text:
             continue
         if block.kind == "table":
             flush()
-            chunks.extend(_table_chunks(block, config))
+            table_chunks = _table_chunks(block, config)
+            table_chunks[0].text = take_heading(table_chunks[0].text)  # "## Products" + its table, one chunk, not two
+            chunks.extend(table_chunks)
             continue
         if block.kind == "heading":
             flush()  # a heading starts a new chunk so the section label is accurate
-            current = Chunk(text, 0, block.page, block.section, "text", block.ocr)
+            heading = take_heading(text)  # two headings in a row stay together
             continue
         pieces = _split_long(text, config) if len(text) > config.chunk_size else [text]
         for piece in pieces:
@@ -204,8 +213,12 @@ def _recursive_over(blocks: list[Block], config: ChunkingConfig) -> list[Chunk]:
             else:
                 carry = _tail(current.text, config.overlap) if current is not None and current.section == block.section else ""
                 flush()
-                current = Chunk(f"{carry}\n\n{piece}".strip() if carry else piece, 0, block.page, block.section, "text", block.ocr)
+                current = Chunk(take_heading(f"{carry}\n\n{piece}".strip() if carry else piece), 0, block.page, block.section, "text", block.ocr)
     flush()
+    if heading and chunks:  # a document that ends on a heading: keep the words, attached to the last chunk
+        chunks[-1].text = f"{chunks[-1].text}\n\n{heading}"
+    elif heading:
+        chunks.append(Chunk(heading, 0, blocks[-1].page, blocks[-1].section, "text", blocks[-1].ocr))
     return chunks
 
 

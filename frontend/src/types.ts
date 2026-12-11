@@ -208,6 +208,22 @@ export interface EvalRun {
   created_at: string
 }
 
+/** The events of one answer stream, as the server sends them (see `api.py` ask and `answer.py`). */
+export type AskEvent =
+  | { event: 'start'; data: { user_message_id: string; assistant_message_id: string } }
+  | { event: 'stage'; data: Stage }
+  | { event: 'sources'; data: { sources: Source[] } }
+  | { event: 'token'; data: { text: string } }
+  | { event: 'done'; data: { answer: string; sources: Source[]; trace: Trace; refused: boolean; message: Message } }
+  | { event: 'error'; data: { message: string } }
+
+/** The events of one evaluation run. */
+export type EvalEvent =
+  | { event: 'start'; data: { questions: number } }
+  | { event: 'result'; data: { index: number; result: EvalResult } }
+  | { event: 'done'; data: { run: EvalRun } }
+  | { event: 'error'; data: { message: string } }
+
 // Settings chosen in the UI. The API key lives in memory only: it is sent as a header and never persisted.
 export interface LLMChoice {
   provider: 'ollama' | 'custom'

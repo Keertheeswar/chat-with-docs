@@ -21,6 +21,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from . import __version__, observability, pii
 from .answer import AnswerEngine, AskRequest
@@ -303,7 +304,11 @@ def create_app(ctx: AppContext, frontend_dist: Path | None = None) -> FastAPI:
                 out.write(chunk)
         options = IngestOptions(chunking=chunking, mask_pii=mask_pii, ocr=ocr, metadata=user_metadata, folder_id=folder_id)
         try:
-            result = ctx.ingestor.ingest(collection_id, target, filename=filename, content_type=file.content_type or "application/octet-stream", options=options, document_id=document_id)
+            # The route is async for the streamed file read; the ingest (embedding HTTP calls, OCR) is synchronous and
+            # runs in the threadpool so other requests, including answers mid-stream, keep moving during an upload.
+            result = await run_in_threadpool(
+                ctx.ingestor.ingest, collection_id, target, filename=filename, content_type=file.content_type or "application/octet-stream", options=options, document_id=document_id,
+            )
         except Exception as exc:
             observability.INGESTED_DOCUMENTS.labels("failed").inc()
             ctx.db.delete_document(document_id)  # nothing half-ingested stays behind; the reason goes back to the client
@@ -652,11 +657,13 @@ def create_app(ctx: AppContext, frontend_dist: Path | None = None) -> FastAPI:
     if frontend_dist and (frontend_dist / "index.html").exists():
         app.mount("/assets", StaticFiles(directory=frontend_dist / "assets"), name="assets")
 
+        dist_root = frontend_dist.resolve()
+
         @app.get("/{path:path}", include_in_schema=False)
         def spa(path: str):
-            candidate = frontend_dist / path
-            if path and candidate.is_file():
+            candidate = (dist_root / path).resolve()
+            if path and candidate.is_relative_to(dist_root) and candidate.is_file():  # never a path that escapes the dist directory
                 return FileResponse(candidate)
-            return FileResponse(frontend_dist / "index.html")
+            return FileResponse(dist_root / "index.html")
 
     return app

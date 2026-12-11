@@ -2,6 +2,9 @@ import json
 from pathlib import Path
 
 from conftest import sse_events, upload
+from fastapi.testclient import TestClient
+
+from docchat.api import create_app
 
 
 def test_health_and_metrics(client):
@@ -222,3 +225,17 @@ def test_request_id_header_round_trips(client):
     r = client.get("/api/health", headers={"X-Request-ID": "req_test123"})
     assert r.headers["x-request-id"] == "req_test123"
     assert client.get("/api/health").headers["x-request-id"].startswith("req_")
+
+
+def test_spa_fallback_never_serves_a_file_outside_the_dist_directory(ctx, tmp_path):
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<html>app</html>", encoding="utf-8")
+    (dist / "assets" / "app.js").write_text("console.log(1)", encoding="utf-8")
+    (tmp_path / "secret.txt").write_text("not for the browser", encoding="utf-8")
+    spa_client = TestClient(create_app(ctx, frontend_dist=dist))
+    assert spa_client.get("/assets/app.js").text == "console.log(1)"
+    assert spa_client.get("/some/route").text == "<html>app</html>"  # client-side routes fall back to the app
+    for path in ("/../secret.txt", "/%2e%2e/secret.txt", "/assets/../../secret.txt", "/assets/%2e%2e/%2e%2e/secret.txt"):
+        r = spa_client.get(path)
+        assert "not for the browser" not in r.text, path

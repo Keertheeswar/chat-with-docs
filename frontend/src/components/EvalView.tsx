@@ -32,16 +32,15 @@ export function EvalView({ collectionId, settings, onError }: Props) {
     setSelected(null)
     abort.current = new AbortController()
     try {
-      await runEval(collectionId, golden, settings, (event, data) => {
-        if (event === 'start') setProgress({ done: 0, total: data.questions as number })
-        else if (event === 'result') {
-          setResults((r) => [...r, data.result as EvalResult])
-          setProgress((p) => ({ ...p, done: data.index as number }))
-        } else if (event === 'done') {
-          const run = data.run as EvalRun
-          setMetrics(run.metrics)
-          setRuns((rs) => [run, ...rs])
-        } else if (event === 'error') onError(String(data.message))
+      await runEval(collectionId, golden, settings, (e) => {
+        if (e.event === 'start') setProgress({ done: 0, total: e.data.questions })
+        else if (e.event === 'result') {
+          setResults((r) => [...r, e.data.result])
+          setProgress((p) => ({ ...p, done: e.data.index }))
+        } else if (e.event === 'done') {
+          setMetrics(e.data.run.metrics)
+          setRuns((rs) => [e.data.run, ...rs])
+        } else if (e.event === 'error') onError(e.data.message)
       }, abort.current.signal)
     } catch (e) {
       if ((e as Error).name !== 'AbortError') onError((e as Error).message)

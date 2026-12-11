@@ -42,6 +42,22 @@ def test_recursive_keeps_section_and_table_whole():
         assert not ("Leave" in c.section and "Travel" in c.text.split("\n")[0])
 
 
+def test_heading_before_a_table_prefixes_the_table_instead_of_becoming_a_chunk():
+    # The product catalogue: "## Products" then a table, "## Support plans" then a table. Two chunks, not four:
+    # a bare heading would occupy a retrieval slot and tell the model nothing.
+    blocks = [
+        Block("# Catalogue", 1, "Catalogue", "heading"), Block("All prices in INR.", 1, "Catalogue"),
+        Block("## Products", 1, "Products", "heading"), Block("| Code | Price |\n|---|---|\n| MX-200 | 12,500 |", 1, "Products", "table"),
+        Block("## Support plans", 1, "Support plans", "heading"), Block("| Plan | Price |\n|---|---|\n| GOLD | 15% |", 1, "Support plans", "table"),
+        Block("## Notes", 1, "Notes", "heading"),
+    ]
+    chunks = chunk_blocks(blocks, ChunkingConfig("recursive", 400, 40))
+    assert [c.kind for c in chunks] == ["text", "table", "table"]
+    assert chunks[1].text.startswith("## Products\n\n| Code") and chunks[2].text.startswith("## Support plans\n\n| Plan")
+    assert chunks[2].text.endswith("## Notes")  # a trailing heading is kept, attached to the last chunk
+    assert not any(c.text.strip().startswith("## ") and "\n" not in c.text.strip() for c in chunks)
+
+
 def test_recursive_overlap_carries_last_sentence():
     long = " ".join(f"Sentence number {i} is here." for i in range(60))
     chunks = chunk_blocks([Block(long, page=1)], ChunkingConfig("recursive", 300, 60))

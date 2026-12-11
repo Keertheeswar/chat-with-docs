@@ -127,9 +127,9 @@ Layout:
 chat-with-docs/
 ├── src/docchat/        config · ids · db · extract · chunking · pii · metadata · guards · embeddings · store
 │                       retrieval · ingest · answer · evaluation · observability · llm · api · cli
-├── frontend/src/       App.tsx · api.ts (SSE client) · components/ (Sidebar, UploadDialog, ChatView,
-│                       SourcesPanel, SettingsPanel, DocumentView, EvalView, AnswerText)
-├── tests/              69 tests: fakes for the model, embedder and vector store; API tests over the SSE stream
+├── frontend/src/       App.tsx · api.ts (typed SSE client) · hooks/ (useLiveAnswers, useToast) · components/
+│                       (TopBar, Home, KnowledgeHub, AgentRail, AgentSetup, ChatPanel, SourcesPanel, DocViewer, …)
+├── tests/              71 tests: fakes for the model, embedder and vector store; API tests over the SSE stream
 ├── eval/               company_handbook.yaml (24 golden questions) · results/ (committed runs)
 ├── samples/corpus/     8 generated documents (scripts/make_sample_docs.py)
 ├── docs/               DECISIONS.md · ENGINEERING_LOG.md · HOW_IT_WAS_BUILT.md · WALKTHROUGH.md · overview.html · screenshots/
@@ -283,18 +283,22 @@ updated incrementally.
 
 ## How I used AI tools
 
-<!-- TODO(Keertheeswar): this section must be in your own words. The draft below records what actually happened; edit it freely. -->
-
 This project was built with an AI tool, Claude Code. The approach and the strategy were mine: what to build, in
 what order, what to measure and what good looks like. I guided it through the whole journey step by step,
 reviewed what it produced, sent back what was not right and took every trade-off decision. The pattern that
 works for me is: *I* decide, *it* types, and the tests decide who was right.
 
 What I did myself: read the brief and turned it into a requirements table; picked the use case; ran the model
-comparison before writing code and chose `qwen2.5:7b` on the numbers; designed the data model (SQLite as
-source of truth, Chroma for vectors, BM25 in memory); decided where PII masking happens and what the refusal
-contract is; wrote the golden questions so that I know every answer; reviewed every module and every test
-before committing; wrote this README's reasoning.
+comparison before writing code and chose `qwen2.5:7b` on the numbers, then re-ran it on the full golden set and
+moved to `qwen2.5:3b` when the numbers said so; designed the data model (SQLite as source of truth, Chroma for
+vectors, BM25 in memory); decided where PII masking happens and what the refusal contract is, and later that the
+values must come back for the reader; wrote the golden questions so that I know every answer; reviewed every
+module and every test before committing; wrote this README's reasoning.
+
+An external review of the repository found eight things I had not seen, from a path check in the SPA fallback to
+headings indexed as chunks of their own. Every one is fixed in the commit the engineering log names (entry 31);
+I mention it because a review that finds nothing is not worth much, and one that finds eight things and gets eight
+fixes is how I want to work.
 
 What the assistant did: produced the first draft of each module from my description, wrote tests from my
 list of cases, found three real defects while running the tests (the phone regex, the context variable in
@@ -319,7 +323,7 @@ A one-page HTML overview of the project, the architecture and the known limitati
 
 ## Productionising on a hyperscaler
 
-<!-- TODO(Keertheeswar): sanity-check against the cloud you would actually choose; this is the AWS variant with equivalents noted. -->
+I would start on AWS because that is the cloud I know best; the GCP and Azure equivalents are in brackets.
 
 The code is already split along the lines that production needs: a stateless API, a library with no global
 state, storage behind two small interfaces, and a model behind an OpenAI-compatible client.
@@ -372,7 +376,7 @@ gate (11), PII in code rather than a model (13), deterministic evaluation (18), 
 
 ## What I would do with more time
 
-<!-- TODO(Keertheeswar): your own list. -->
+In the order I would actually do them, because each one is answered by the golden set:
 
 1. A cross-encoder reranker on the fused top 20, measured with the same golden set.
 2. Query rewriting for follow-up questions ("and the cap?") into standalone questions, as an optional step.
