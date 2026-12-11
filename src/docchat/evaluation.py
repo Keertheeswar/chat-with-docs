@@ -92,7 +92,7 @@ def summarise(results: list[dict]) -> dict:
     facts_total = sum(r["facts_total"] for r in answerable)
 
     def rate(xs: list[dict], key: str) -> float | None:
-        return round(100 * sum(1 for r in xs if r[key]) / len(xs), 1) if xs else None
+        return round(100 * sum(1 for r in xs if r.get(key)) / len(xs), 1) if xs else None
 
     by_tag: dict[str, dict] = {}
     for r in results:
@@ -103,6 +103,9 @@ def summarise(results: list[dict]) -> dict:
     return {
         "questions": len(results),
         "accuracy_pct": rate(results, "correct"),
+        "accuracy_with_model_citations_pct": rate(results, "correct_with_model_citations"),
+        "citations_added": sum(r.get("citation_check", {}).get("added", 0) for r in results),
+        "citations_corrected": sum(r.get("citation_check", {}).get("corrected", 0) for r in results),
         "answerable_accuracy_pct": rate(answerable, "correct"),
         "fact_recall_pct": round(100 * sum(r["facts_found"] for r in answerable) / facts_total, 1) if facts_total else None,
         "citation_hit_pct": rate(answerable, "source_hit"),
@@ -121,15 +124,20 @@ def run_eval(engine: AnswerEngine, collection_id: str, golden: GoldenSet, retrie
         if ids and q.id not in ids:
             continue
         started = time.perf_counter()
-        answer, sources = "", []
+        answer, sources, trace = "", [], {}
         # reveal_pii off: the leak metric checks what the model itself wrote, and a revealed value is the owner's choice, not a leak
         for event in engine.ask(AskRequest(collection_id, q.question, [], retrieval, llm, reveal_pii=False)):
             if event.type == "done":
-                answer, sources = event.data["answer"], event.data["sources"]
+                answer, sources, trace = event.data["answer"], event.data["sources"], event.data.get("trace") or {}
             elif event.type == "error":
                 answer = f"ERROR: {event.data['message']}"
         cited = [s["filename"] for s in sources if s.get("cited")]
         result = score_question(q, answer, cited)
+        # The same question scored with only the citations the model wrote itself, before the citation check in
+        # guards.attribute_citations added or moved any: the gap between the two is what the check is worth.
+        model_cited = [sources[n - 1]["filename"] for n in trace.get("model_cited", []) if 0 < n <= len(sources)]
+        result["correct_with_model_citations"] = score_question(q, answer, model_cited)["correct"]
+        result["citation_check"] = trace.get("citation_check") or {"added": 0, "corrected": 0}
         result["seconds"] = round(time.perf_counter() - started, 1)
         result["sources"] = [{"filename": s["filename"], "page": s.get("page"), "cited": s.get("cited"), "score": s.get("score")} for s in sources]
         if on_result:
@@ -146,10 +154,13 @@ def report_markdown(golden: GoldenSet, settings: dict, metrics: dict, results: l
     lines += ["", "### By tag", "", "| Tag | Questions | Accuracy |", "|---|---|---|"]
     for tag, v in metrics.get("by_tag", {}).items():
         lines.append(f"| {tag} | {v['n']} | {v['accuracy_pct']}% |")
-    lines += ["", "## Questions", "", "| # | Question | Correct | Facts | Cited | Refused | Seconds | Missing |", "|---|---|---|---|---|---|---|---|"]
+    lines += ["", "## Questions", "", "Check: citations the check added (+) or moved (~) after the model wrote the answer; the model's own citations alone are scored in `accuracy_with_model_citations_pct`.", "",
+              "| # | Question | Correct | Facts | Cited | Check | Refused | Seconds | Missing |", "|---|---|---|---|---|---|---|---|---|"]
     for r in results:
         missing = "; ".join(str(m) for m in r["missing_facts"])
-        lines.append(f"| {r['id']} | {r['question']} | {'yes' if r['correct'] else 'NO'} | {r['facts_found']}/{r['facts_total']} | {', '.join(r['cited_files']) or '-'} | {'yes' if r['refused'] else 'no'} | {r.get('seconds', '')} | {missing} |")
+        c = r.get("citation_check") or {}
+        check = " ".join(x for x in (f"+{c['added']}" if c.get("added") else "", f"~{c['corrected']}" if c.get("corrected") else "") if x) or "-"
+        lines.append(f"| {r['id']} | {r['question']} | {'yes' if r['correct'] else 'NO'} | {r['facts_found']}/{r['facts_total']} | {', '.join(r['cited_files']) or '-'} | {check} | {'yes' if r['refused'] else 'no'} | {r.get('seconds', '')} | {missing} |")
     lines += ["", "## Answers", ""]
     for r in results:
         lines += [f"### {r['id']}: {r['question']}", "", r["answer"].strip() or "(empty)", ""]

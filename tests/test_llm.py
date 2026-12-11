@@ -40,7 +40,7 @@ def test_ollama_stream_sends_options_and_yields_tokens(monkeypatch):
     assert seen["url"] == "http://localhost:11434/api/chat"
     body = seen["body"]
     assert body["model"] == "qwen2.5:3b" and body["stream"] is True and body["keep_alive"] == OLLAMA_KEEP_ALIVE
-    assert body["options"] == {"temperature": 0, "top_p": 0.9, "num_predict": 50, "num_ctx": OLLAMA_NUM_CTX, "top_k": 40, "num_thread": 4}
+    assert body["options"] == {"temperature": 0, "top_p": 0.9, "num_predict": 50, "num_ctx": OLLAMA_NUM_CTX, "top_k": 40, "seed": 42, "num_thread": 4}
 
 
 def test_thread_count_comes_from_physical_cores_or_the_environment(monkeypatch):

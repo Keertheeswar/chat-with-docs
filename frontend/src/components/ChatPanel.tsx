@@ -42,6 +42,7 @@ const STAGES: { name: string; running: string; done: string }[] = [
   { name: 'vector_search', running: 'Searching by meaning (vectors)', done: 'Vector search' },
   { name: 'keyword_search', running: 'Searching by keywords (BM25)', done: 'Keyword search' },
   { name: 'fusing', running: 'Re-ranking with reciprocal rank fusion', done: 'Re-ranked' },
+  { name: 'follow_up', running: 'Resolving what the question describes', done: 'Follow-up search' },  // only for a question that names something by description
   { name: 'packing', running: 'Packing passages into the context', done: 'Context packed' },
   { name: 'generating', running: 'Generating the answer', done: 'Answer generated' },
 ]
@@ -190,7 +191,7 @@ export function ChatPanel(p: Props) {
 function Pipeline({ stages, generating }: { stages: Stage[]; generating: boolean }) {
   const done = new Map(stages.filter((s) => s.done).map((s) => [s.name, s]))
   const lastReported = stages[stages.length - 1]
-  const skipped = (name: string) => (name === 'embedding' || name === 'vector_search') && done.has('keyword_search') && !done.has(name)
+  const skipped = (name: string) => (name === 'follow_up' && !done.has(name)) || ((name === 'embedding' || name === 'vector_search') && done.has('keyword_search') && !done.has(name))
   const current = STAGES.find((s) => !done.has(s.name) && !skipped(s.name))?.name ?? null
   return (
     <div className="pipeline">

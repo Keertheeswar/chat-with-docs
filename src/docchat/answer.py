@@ -2,20 +2,69 @@
 
 The prompt is the one place the model is told how to behave: answer only from the numbered passages, cite them as
 [n], and use one fixed sentence when the answer is absent. Everything around it (budget, ordering, refusal gate,
-citation cleanup, timings) is code.
+citation cleanup and attribution, timings) is code.
 """
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 
 from . import pii
 from .config import Settings
-from .guards import REFUSAL, check_question, clean_citations, is_refusal
+from .guards import REFUSAL, CitationCheck, attribute_citations, check_question, clean_citations, is_refusal
 from .llm import ChatLLM, LLMSettings
 from .retrieval import RetrievalSettings, Retrieved, Retriever
+
+# The question names what it wants by description, not by name: "the product whose pricing is to be reviewed",
+# "the attendee who holds the role that approves trips". The passages about the description and the passages
+# about the thing itself are usually in different documents, and one search for the whole question finds the
+# first and not the second. A relative clause after a noun ("the product whose", "the role that approves") is the
+# signal, and an interrogative "whose" ("whose approval do I need?") is not; it is cheap to test and a false
+# trigger costs one short model call and a second search, never a wrong passage (the first search's best passages
+# are always kept).
+_BY_DESCRIPTION = re.compile(
+    r"\b(?:the|an?)\s+(?:\w+\s+){0,3}?(?:whose\b|(?:that|which|who)\s+(?:is|was|are|were|has|had|holds?|owns?|approves?|leads?|will|must)\b)",
+    re.IGNORECASE,
+)
+FOLLOW_UP_PROMPT = """The question identifies something by a description instead of by its name. Do not answer the question. \
+Find the thing the description points to in the passages and reply with its name or code exactly as the passages write it, \
+and nothing else. If no passage identifies it, reply NONE."""
+
+
+def refers_by_description(question: str) -> bool:
+    return bool(_BY_DESCRIPTION.search(question))
+
+
+def resolved_name(reply: str) -> str | None:
+    """The model's one-line reply to FOLLOW_UP_PROMPT, or None when it said NONE, refused or wrote a sentence."""
+    text = reply.strip().splitlines()[0].strip().strip(".\"'`*") if reply.strip() else ""
+    if not text or text.upper().startswith("NONE") or is_refusal(text) or len(text) > 60:
+        return None
+    return text
+
+
+def merge_follow_up(first: list[Retrieved], second: list[Retrieved], top_k: int, name: str) -> list[Retrieved]:
+    """The first search's best half stays; the second search's new passages come next; the first search fills the rest."""
+    keep = first[: (top_k + 1) // 2]
+    seen = {r.chunk["id"] for r in keep}
+    for r in second:
+        if len(keep) >= top_k:
+            break
+        if r.chunk["id"] not in seen:
+            r.follow_up = name
+            keep.append(r)
+            seen.add(r.chunk["id"])
+    for r in first[(top_k + 1) // 2 :]:
+        if len(keep) >= top_k:
+            break
+        if r.chunk["id"] not in seen:
+            keep.append(r)
+            seen.add(r.chunk["id"])
+    return keep
+
 
 # Kept short on purpose: on a CPU every token of this prompt is read again for every question (Ollama caches the
 # prefix, but only while the same model stays loaded), so the rules are stated once, tersely, in priority order.
@@ -159,6 +208,30 @@ class AnswerEngine:
                 docs[document_id] = self.retriever.db.get_document(document_id) or {}
             return docs[document_id]
 
+        question_for_model = request.question
+        if hits and request.retrieval.follow_up and request.retrieval.mode == "hybrid" and refers_by_description(request.question):
+            t1 = time.perf_counter()
+            first = pack_sources(hits[:3], doc_lookup, self.settings.context_budget_chars)
+            passages = "\n\n".join(f"[{s.n}] {s.filename}\n{s.text}" for s in first)
+            reply = self.llm.complete(
+                [{"role": "system", "content": FOLLOW_UP_PROMPT}, {"role": "user", "content": f"Passages:\n\n{passages}\n\nQuestion: {request.question}"}],
+                replace(request.llm, max_tokens=24),
+            )
+            name = resolved_name(reply)
+            added = 0
+            if name:
+                second = self.retriever.search(request.collection_id, f"{request.question} {name}", request.retrieval)
+                merged = merge_follow_up(hits, second, request.retrieval.top_k, name)
+                added = sum(1 for r in merged if r.follow_up)
+                hits = merged
+                # Said to the answering model so the answer names what it is about, which is what makes it checkable.
+                question_for_model = f"{request.question}\n(The description in the question refers to {name}.)"
+            ms = _ms(t1)
+            trace["timings_ms"]["follow_up"] = ms
+            trace["follow_up"] = {"resolved": name, "passages_added": added}
+            detail = f"the question names something by description: resolved to '{name}', {added} passages added by a second search" if name else "the question names something by description; the passages did not resolve it"
+            yield AnswerEvent("stage", {"name": "follow_up", "ms": ms, "detail": detail, "done": True})
+
         sources = pack_sources(hits, doc_lookup, self.settings.context_budget_chars)
         vault = self.vault(request.collection_id) if (self.vault and request.reveal_pii) else {}
         trace["context_chars"] = sum(len(s.text) for s in sources)
@@ -177,7 +250,7 @@ class AnswerEngine:
             return
 
         yield AnswerEvent("stage", {"name": "generating", "detail": f"{request.llm.model} is writing the answer", "done": False})
-        messages = build_messages(request.question, sources, request.history, self.settings.history_turns)
+        messages = build_messages(question_for_model, sources, request.history, self.settings.history_turns)
         trace["prompt_chars"] = sum(len(m["content"]) for m in messages)
         t1 = time.perf_counter()
         parts: list[str] = []
@@ -187,7 +260,15 @@ class AnswerEngine:
         trace["timings_ms"]["generation"] = _ms(t1)
         raw = "".join(parts)
 
-        answer, cited = clean_citations(raw, len(sources))
+        answer, model_cited = clean_citations(raw, len(sources))
+        trace["citations_removed"] = len(_all_citations(raw)) - len(_all_citations(answer))
+        trace["model_cited"] = model_cited  # what the model wrote, before the check below
+        # The citation check runs on the masked text: the passages carry the same placeholders, so the words match.
+        check = CitationCheck()
+        if not is_refusal(answer):
+            answer, check = attribute_citations(answer, [s.text for s in sources])
+        trace["citation_check"] = check.to_dict()
+        cited = clean_citations(answer, len(sources))[1]
         for s in sources:
             s.cited = s.n in cited
         if request.reveal_pii:
@@ -200,7 +281,6 @@ class AnswerEngine:
             answer, trace["pii_masked_in_answer"] = masked.text, masked.counts
         refused = is_refusal(answer)
         trace["refused_by"] = "model" if refused else None
-        trace["citations_removed"] = len(_all_citations(raw)) - len(_all_citations(answer))
         yield AnswerEvent("done", {"answer": answer, "sources": self._presentable(sources, request, vault), "trace": trace, "refused": refused})
 
 

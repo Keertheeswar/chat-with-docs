@@ -70,14 +70,15 @@ class LLMSettings:
     base_url: str
     api_key: str
     model: str
-    temperature: float = 0.1  # low: grounded answers should be stable run to run
+    temperature: float = 0.0  # greedy: the same question on the same passages gives the same answer
     top_p: float = 0.9
     top_k: int | None = None  # token-sampling top-k; Ollama only (the OpenAI API has no such parameter)
     max_tokens: int = 400
+    seed: int | None = 42  # fixes what sampling remains (ties, a temperature above 0); None leaves it to the server
 
     def public(self) -> dict:
         """Settings safe to persist on a message: no key."""
-        return {"base_url": self.base_url, "model": self.model, "temperature": self.temperature, "top_p": self.top_p, "top_k": self.top_k, "max_tokens": self.max_tokens}
+        return {"base_url": self.base_url, "model": self.model, "temperature": self.temperature, "top_p": self.top_p, "top_k": self.top_k, "max_tokens": self.max_tokens, "seed": self.seed}
 
 
 class ChatLLM(Protocol):
@@ -102,6 +103,8 @@ class OpenAICompatibleLLM:
         params: dict = {"model": settings.model, "temperature": settings.temperature, "top_p": settings.top_p, "max_tokens": settings.max_tokens}
         if settings.top_k is not None and "11434" in settings.base_url:  # Ollama accepts top_k as an extra body field
             params["extra_body"] = {"top_k": settings.top_k}
+        if settings.seed is not None:
+            params["seed"] = settings.seed
         return params
 
     def stream(self, messages: list[dict[str, str]], settings: LLMSettings) -> Iterator[str]:
@@ -132,6 +135,8 @@ class OllamaLLM:
         options = {"temperature": settings.temperature, "top_p": settings.top_p, "num_predict": settings.max_tokens, "num_ctx": OLLAMA_NUM_CTX}
         if settings.top_k is not None:
             options["top_k"] = settings.top_k
+        if settings.seed is not None:
+            options["seed"] = settings.seed
         if self.num_thread:
             options["num_thread"] = self.num_thread
         return {"model": settings.model, "messages": messages, "stream": stream, "options": options, "keep_alive": OLLAMA_KEEP_ALIVE}

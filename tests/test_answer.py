@@ -1,7 +1,16 @@
 from test_retrieval import ingest_handbook
 
 from docchat import pii
-from docchat.answer import SYSTEM_PROMPT, AskRequest, build_messages, pack_sources
+from docchat.answer import (
+    FOLLOW_UP_PROMPT,
+    SYSTEM_PROMPT,
+    AskRequest,
+    build_messages,
+    merge_follow_up,
+    pack_sources,
+    refers_by_description,
+    resolved_name,
+)
 from docchat.guards import REFUSAL
 from docchat.llm import LLMSettings
 from docchat.retrieval import RetrievalSettings, Retrieved
@@ -28,6 +37,21 @@ def test_answer_streams_sources_then_tokens_and_marks_cited(ctx, handbook, fake_
     assert done["trace"]["timings_ms"]["retrieval"] >= 0 and done["trace"]["timings_ms"]["generation"] >= 0
     messages, settings = fake_llm.calls[0]
     assert messages[0]["content"] == SYSTEM_PROMPT and "Document passages" in messages[-1]["content"] and settings.model == "m"
+
+
+def test_uncited_answer_gets_its_citation_and_the_trace_says_so(ctx, handbook, fake_llm):
+    ingest_handbook(ctx, handbook)
+    _, done = run(ctx, "How much leave accrues per month?")
+    passage = done["sources"][0]["text"]
+    first_sentence = passage.split(". ")[0].strip() + "."
+    fake_llm.answer = first_sentence  # the model copied a sentence of passage 1 and forgot the citation
+    _, done = run(ctx, "How much leave accrues per month?")
+    assert done["answer"].endswith(" [1].") and done["sources"][0]["cited"] is True
+    assert done["trace"]["model_cited"] == [] and done["trace"]["citation_check"] == {"added": 1, "corrected": 0}
+    # the saved answer carries the attributed citation; a refusal is never attributed
+    fake_llm.answer = REFUSAL
+    _, done = run(ctx, "How much leave accrues per month?")
+    assert done["answer"] == REFUSAL and done["trace"]["citation_check"] == {"added": 0, "corrected": 0}
 
 
 def test_relevance_gate_refuses_without_calling_model(ctx, handbook, fake_llm):
@@ -118,3 +142,49 @@ def test_history_is_trimmed_before_it_reaches_the_model():
     messages = build_messages("q", [], history, history_turns=2)
     assert len(messages) == 1 + 4 + 1  # system, two turns, the question
     assert all(len(m["content"]) <= HISTORY_CHARS for m in messages[1:-1])
+
+
+def test_questions_that_name_something_by_description_are_recognised():
+    assert refers_by_description("What is the list price of the product whose pricing is to be reviewed?")
+    assert refers_by_description("Which attendee holds the role that approves trips above INR 25,000?")
+    assert not refers_by_description("Who approves a business trip that costs INR 40,000?")  # a plain condition, not a description
+    assert not refers_by_description("How many days of leave accrue per month?")
+    assert not refers_by_description("I want 7 days off. Whose approval do I need?")  # interrogative, not a description
+    assert not refers_by_description("How many days can I work remotely, and whose approval is needed?")
+
+
+def test_resolved_name_accepts_a_name_and_rejects_everything_else():
+    assert resolved_name("FS-900.") == "FS-900" and resolved_name("**Farah Khan**\n") == "Farah Khan"
+    assert resolved_name("NONE") is None and resolved_name("") is None and resolved_name(REFUSAL) is None
+    assert resolved_name("The passages describe a product that is reviewed before the launch by the finance team") is None
+
+
+def test_merge_keeps_the_first_search_best_half_then_the_second_search():
+    def hits(*ids):
+        return [Retrieved(chunk={"id": i}, score=1.0) for i in ids]
+    merged = merge_follow_up(hits("a", "b", "c", "d", "e"), hits("b", "x", "y", "z"), 5, "FS-900")
+    assert [r.chunk["id"] for r in merged] == ["a", "b", "c", "x", "y"]
+    assert [r.follow_up for r in merged] == [None, None, None, "FS-900", "FS-900"]
+    assert "follow-up search for 'FS-900'" in merged[3].why
+
+
+def test_follow_up_search_runs_only_for_a_description_and_brings_in_the_named_thing(ctx, handbook, fake_llm, tmp_path):
+    ingest_handbook(ctx, handbook)
+    notes = tmp_path / "meeting_notes.md"
+    notes.write_text("# Meeting notes\n\nPricing of the ZX-77 kit will be reviewed before the launch.", encoding="utf-8")
+    prices = tmp_path / "price_list.md"
+    prices.write_text("# Price list\n\n| Code | List price |\n|---|---|\n| ZX-77 | INR 9,900 |\n| QA-12 | INR 1,100 |", encoding="utf-8")
+    ingest_handbook(ctx, notes)
+    ingest_handbook(ctx, prices)
+    fake_llm.answer = lambda messages: "ZX-77" if messages[0]["content"] == FOLLOW_UP_PROMPT else "INR 9,900 [1]."
+    events, done = run(ctx, "What is the list price of the kit whose pricing will be reviewed before the launch?")
+    assert [e.data["name"] for e in events if e.type == "stage"].count("follow_up") == 1
+    assert done["trace"]["follow_up"]["resolved"] == "ZX-77"
+    assert any("ZX-77 | INR 9,900" in s["text"] for s in done["sources"])
+    assert fake_llm.calls[0][1].max_tokens == 24  # the resolving call is short; the answer call keeps its own limit
+    assert "refers to ZX-77" in fake_llm.calls[1][0][-1]["content"]  # the answering model is told what was resolved
+    # off by the setting, or for a plain question: one model call only
+    fake_llm.calls.clear()
+    list(ctx.engine.ask(AskRequest("col_1", "What is the list price of the kit whose pricing will be reviewed?", [], RetrievalSettings(top_k=3, follow_up=False), LLM)))
+    list(ctx.engine.ask(AskRequest("col_1", "How much leave accrues per month?", [], RetrievalSettings(top_k=3), LLM)))
+    assert len(fake_llm.calls) == 2

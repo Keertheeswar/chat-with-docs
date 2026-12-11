@@ -58,10 +58,14 @@ def cmd_ask(args, settings: Settings) -> int:
     ctx = AppContext.build(settings)
     coll = _collection(ctx, args.collection)
     request = AskRequest(coll["id"], args.question, [], RetrievalSettings(mode=args.mode, top_k=args.top_k), LLMSettings(settings.llm_base_url, settings.llm_api_key, args.model or settings.llm_model))
+    streamed: list[str] = []
     for event in ctx.engine.ask(request):
         if event.type == "token":
+            streamed.append(event.data["text"])
             print(event.data["text"], end="", flush=True)
         elif event.type == "done":
+            if event.data["answer"] != "".join(streamed).strip():  # the citation check or PII pass changed the text
+                print(f"\n\nFinal answer:\n{event.data['answer']}")
             print("\n\nSources:")
             for s in event.data["sources"]:
                 print(f"  [{s['n']}]{'*' if s['cited'] else ' '} {s['filename']} p.{s['page']} {s['why']}")
@@ -77,7 +81,7 @@ def cmd_eval(args, settings: Settings) -> int:
     ctx = AppContext.build(settings)
     coll = _collection(ctx, args.collection)
     golden = load_golden(Path(args.golden))
-    retrieval = RetrievalSettings(mode=args.mode, top_k=args.top_k)
+    retrieval = RetrievalSettings(mode=args.mode, top_k=args.top_k, follow_up=not args.no_follow_up)
     if args.retrieval_only:
         metrics = retrieval_eval(ctx.retriever, coll["id"], golden, retrieval)
         for row in metrics.pop("rows"):
@@ -141,6 +145,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", default=str(PACKAGE_ROOT / "eval" / "results"))
     p.add_argument("--ids", default="", help="comma-separated question ids to run (default: all)")
     p.add_argument("--retrieval-only", action="store_true", help="no generation: hit@1, hit@k and MRR of the expected sources")
+    p.add_argument("--no-follow-up", action="store_true", help="no second search for a question that names something by description")
     p.set_defaults(func=cmd_eval)
 
     args = parser.parse_args(argv)

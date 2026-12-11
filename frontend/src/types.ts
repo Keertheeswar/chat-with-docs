@@ -106,6 +106,9 @@ export interface Trace {
   best_similarity?: number | null
   refused_by?: string | null
   citations_removed?: number
+  model_cited?: number[]  // the passages the model itself cited, before the citation check
+  citation_check?: { added: number; corrected: number }  // sentences the check gave a citation, or moved one
+  follow_up?: { resolved: string | null; passages_added: number }  // second search for a thing named by description
   pii_masked_in_answer?: Record<string, number>
   error?: string  // the model did not answer; the content says so and the pair is left out of later history
 }

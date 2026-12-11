@@ -57,6 +57,8 @@ export function SourcesPanel({ message, flashN, documents, onView }: Props) {
             <dt>model</dt><dd>{String(t.llm?.model)} · temp {String(t.llm?.temperature)} · top_p {String(t.llm?.top_p)}</dd>
             <dt>refused by</dt><dd>{t.refused_by ?? 'no'}</dd>
             <dt>citations removed</dt><dd>{t.citations_removed ?? 0}</dd>
+            <dt>follow-up search</dt><dd>{t.follow_up ? (t.follow_up.resolved ? `'${t.follow_up.resolved}', ${t.follow_up.passages_added} passages added` : 'not resolved') : 'not needed'}</dd>
+            <dt>citation check</dt><dd>{t.citation_check ? `${t.citation_check.added} added, ${t.citation_check.corrected} moved` : '-'}</dd>
             <dt>injection in question</dt><dd>{t.injection_in_question?.length ? t.injection_in_question.join('; ') : 'none'}</dd>
             <dt>PII masked in answer</dt><dd>{t.pii_masked_in_answer && Object.keys(t.pii_masked_in_answer).length ? JSON.stringify(t.pii_masked_in_answer) : 'none'}</dd>
           </dl>

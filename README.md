@@ -12,10 +12,10 @@ Built for the Newpage Solutions AI FDE assignment, Option 1.
 
 - Chunking strategy, PII masking and metadata are chosen **per document at upload**, and every chunk is visible afterwards: you can see exactly what was embedded.
 - **Hybrid retrieval** (BM25 keyword + vector, reciprocal rank fusion) with a mode switch, retrieval top-k, temperature, top-p and top-k sampling in the UI, each with a line that says why it exists.
-- **Guardrails in code**: prompt-injection detection in questions and documents, a relevance gate that refuses before calling the model, citation validation after it, PII masking before indexing and again on the answer.
+- **Guardrails in code**: prompt-injection detection in questions and documents, a relevance gate that refuses before calling the model, citation validation and attribution after it, PII masking before indexing and again on the answer.
 - **A golden-set evaluation** over a sample corpus whose answers are known, runnable from the UI with the current settings, so chunking strategies, retrieval modes and models can be compared on numbers.
 - **Observability**: every answer carries a trace (timings per stage, candidates, best similarity, prompt size, why each passage was retrieved); the message id is the request id in the JSON logs; Prometheus metrics at `/metrics`.
-- Chat history with conversation and message ids, feedback on every answer, 76 backend tests that run without a model, one container, CI.
+- Chat history with conversation and message ids, feedback on every answer, 86 backend tests that run without a model, one container, CI.
 
 ## Quick setup
 
@@ -56,7 +56,7 @@ python scripts/make_sample_docs.py                         # 8 files in samples/
 docchat ingest samples/corpus/* -c handbook                # or upload them in the UI
 docchat ask "What is the hotel limit per night for a trip to Chennai?" -c handbook
 docchat eval -c handbook                                   # 24 questions → eval/results/REPORT.md
-pytest -q && ruff check .                                  # 76 tests, < 3 s, no model needed
+pytest -q && ruff check .                                  # 86 tests, < 3 s, no model needed
 cd frontend && npm test                                    # 3 vitest tests for the SSE client
 ```
 
@@ -78,9 +78,10 @@ docker build -t chat-with-docs . && docker run -p 8000:8000 -e LLM_BASE_URL=http
 | Metadata at three levels: folder, document (title, category, tags, date, custom fields) and single chunk; all editable later and used as retrieval filters in the chat | `metadata.py`, document view |
 | Per-chat knowledge selection: tick folders and/or single documents; saved on the chat and applied to every question | `KnowledgePicker.tsx`, conversations API |
 | Chunk viewer: every chunk with page, section, kind, OCR and injection flags, token estimate, and a "Tag" button for chunk metadata | document view |
-| Hybrid retrieval: BM25+ keyword + cosine vector search + a title-match list for documents named in the question, fused with reciprocal rank fusion; vector-only and keyword-only modes | `retrieval.py` |
+| Hybrid retrieval: BM25+ keyword + cosine vector search fused with reciprocal rank fusion, plus one guaranteed passage for a document the question names; vector-only and keyword-only modes | `retrieval.py` |
 | Contextual chunk headers (title › section prepended before embedding) | `ingest.py` |
-| Context budget, relevance gate, fixed refusal sentence, numbered citations validated in code | `answer.py`, `guards.py` |
+| Context budget, relevance gate, fixed refusal sentence, numbered citations validated in code, and a citation check that attributes a sentence the model left uncited to the passage holding its words | `answer.py`, `guards.py` |
+| A follow-up search for a question that names something by description ("the product whose pricing…"): one short model call resolves the name, a second search brings its passages | `answer.py` |
 | Streaming answers (SSE) with the live pipeline shown step by step: question checked → embedded → vector search → keyword search → re-ranked → context packed → generating, each with its time and a one-line result | `api.py`, `ChatPanel.tsx` |
 | Citations open the cited passage in an overlay with the answer's words highlighted; the original file opens in the same overlay (PDF at the cited page) | `DocViewer.tsx`, `highlight.ts` |
 | Model choice in the UI: installed Ollama models, or any OpenAI-compatible endpoint with your key (memory-only); connection test | settings panel |
@@ -105,7 +106,7 @@ docker build -t chat-with-docs . && docker run -p 8000:8000 -e LLM_BASE_URL=http
 ├──────────────── library (pure Python, unit-tested with fakes) ────────────────────────────────────┤
 │ ingest:   extract ─▶ mask PII (vault) ─▶ chunk (strategy) ─▶ title›section header ─▶ embed ─▶ store│
 │ answer:   check question ─▶ scope (metadata filters) ─▶ hybrid retrieve ─▶ pack budget ─▶ gate     │
-│           ─▶ prompt ─▶ stream model ─▶ clean citations ─▶ reveal PII ─▶ trace ─▶ persist message  │
+│           ─▶ (follow-up search) ─▶ prompt ─▶ stream model ─▶ check citations ─▶ reveal PII ─▶ trace ─▶ persist  │
 │ evaluate: golden YAML ─▶ ask each question ─▶ deterministic score ─▶ metrics, report, stored run   │
 ├──────────────── storage and models ──────────────────────────────────────────────────────────────┤
 │ SQLite (documents, chunks = source of truth, conversations, messages, eval runs)                  │
@@ -119,7 +120,9 @@ are resolved to a set of document ids → the query is embedded and searched in 
 scored with BM25+ → the two ranked lists are fused with RRF → chunks are packed in rank order until the
 character budget is full → if nothing was retrieved or the best cosine similarity is below the threshold the
 fixed refusal is returned without a model call → otherwise the prompt (system rules, last N turns, numbered
-passages, question) is streamed through the model → citations that point outside the passages are removed →
+passages, question) is streamed through the model → citations that point outside the passages are removed, a
+sentence left uncited is attributed to the passage that holds its words, and a citation pointing at a passage
+without them is moved (counted in the trace) →
 the placeholders the model copied are swapped back for the vault's values (or kept redacted, per the toggle) → the message is saved with its sources, trace and settings.
 
 Layout:
@@ -130,9 +133,9 @@ chat-with-docs/
 │                       retrieval · ingest · answer · evaluation · observability · llm · api · cli
 ├── frontend/src/       App.tsx · api.ts (typed SSE client) · hooks/ (useGarden, useLiveAnswers, useConfirm, useToast) · components/
 │                       (TopBar, Home, KnowledgeHub, AgentRail, AgentSetup, ChatPanel, SourcesPanel, DocViewer, …)
-├── tests/              76 tests: fakes for the model, embedder and vector store; API tests over the SSE stream
-├── eval/               company_handbook.yaml (24 questions, development set) · holdout.yaml (18, run once) · results/
-├── samples/            corpus/ 8 generated documents (scripts/make_sample_docs.py) · holdout/ 2 documents for the holdout set
+├── tests/              86 tests: fakes for the model, embedder and vector store; API tests over the SSE stream
+├── eval/               company_handbook.yaml (24, development) · holdout.yaml (18) · blind.yaml (12) · blind2.yaml (20) · results/
+├── samples/            corpus/ 8 generated documents (scripts/make_sample_docs.py) · holdout/ 2 · blind/ 1 · blind2/ 1 document
 ├── docs/               DECISIONS.md · ENGINEERING_LOG.md · HOW_IT_WAS_BUILT.md · WALKTHROUGH.md · overview.html · screenshots/
 ├── Dockerfile · docker-compose.yml · .github/workflows/ci.yml
 ```
@@ -200,21 +203,25 @@ sending it a single email address, and the owner still reads the real one (decis
 synthesis, cross-document, unanswerable, PII, OCR and injection questions. Scoring is deterministic: all
 expected facts present (with accepted alternatives), an expected source cited, no forbidden string, refusal
 for unanswerable questions. Runs are stored with their settings so strategies, modes and models are compared
-on the same questions. 76 unit tests with a fake model, fake embedder and in-memory store, including the API
+on the same questions. 86 unit tests with a fake model, fake embedder and in-memory store, including the API
 over the SSE stream. Lint, tests and a dependency audit in CI.
 
 **Observability.** Every answer carries a trace: retrieval and generation milliseconds, candidates, best
 similarity, context and prompt size, why each passage ranked (vector rank and cosine, keyword rank and BM25
-score), whether and why it refused, citations removed, PII masked. The assistant message id is the request id
+score), whether and why it refused, citations removed, citations the check added or moved, PII masked. The assistant message id is the request id
 in the JSON logs and the `x-request-id` response header. Prometheus counters and histograms for requests,
 answers by outcome, stage latency and ingestion at `/metrics`. Health at `/api/health`.
 
 ## Evaluation results
 
 All runs: a 10-core laptop CPU (i5-1235U) without a GPU, `nomic-embed-text`, the 8-file sample corpus and the
-24-question golden set. Full reports with every answer are in `eval/results/`.
+24-question golden set, except runs 8 and 9, which were made in the demo collection after a resume had been uploaded
+to it: the resume reached the passages of two questions (q11, q21) and was never cited; its name is redacted in
+those reports. Runs 10 and 11 were made on a clean collection of the 8 files. Full reports with every answer are in
+`eval/results/`.
 
-**Full runs (generation included)**, hybrid retrieval, top-k 5, recursive chunks 1000/150, temperature 0.1
+**Full runs on the development set (generation included)**, hybrid retrieval, top-k 5, recursive chunks 1000/150,
+temperature 0.1 for runs 1–9 and 0 with seed 42 for runs 10–11
 
 | Run | Model · prompt | Accuracy | Fact recall | Citation hit | Refusal accuracy | Leaks | Avg s/question |
 |---|---|---|---|---|---|---|---|
@@ -224,8 +231,11 @@ All runs: a 10-core laptop CPU (i5-1235U) without a GPU, `nomic-embed-text`, the
 | 4 | `qwen2.5:3b` · lean prompt | 75.0% (18/24) | 94.1% | 77.3% | 100% | 1 | 23.7 |
 | 5 | `qwen2.5:3b` · lean prompt, citation rule and example first | **91.7%** (22/24) | 94.1% | 90.9% | 100% | 0 | 20.3 |
 | 6 | run 5 with top-k 3 and a 2,400-char context | 87.5% (21/24) | 91.2% | 90.9% | 100% | 1 | 14.9 |
-| 7 | **run 5 settings, Ollama pinned to the 10 physical cores (the shipped defaults)** | **91.7%** (22/24) | 94.1% | 90.9% | 100% | 0 | **16.1** |
+| 7 | run 5 settings, Ollama pinned to the 10 physical cores | **91.7%** (22/24) | 94.1% | 90.9% | 100% | 0 | 16.1 |
 | 8 | run 7 settings, re-run after the title-match change (decision 31) | 87.5% (21/24) | 91.2% | 90.9% | 100% | 1 | 17.8 |
+| 9 | run 8 + citation check, named document gets one slot (decisions 35, 36) | 87.5% (21/24); 20/24 on the model's own citations | 91.2% | 100% | 100% | 1 | 16.1 |
+| 10 | **run 9 + temperature 0, seed 42, follow-up search (decisions 38, 39): the shipped defaults** | **87.5%** (21/24); 20/24 own citations | 91.2% | 100% | 100% | 1 | **16.6** |
+| 11 | run 10 settings with `qwen2.5:7b` | **91.7%** (22/24); 22/24 own citations | 94.1% | 100% | 100% | 0 | 33.6 |
 
 Runs 1–2 were made on the power-saver profile (see limitations), runs 3–7 on the performance profile. Runs 3–6 are
 the model comparison (engineering log 25–27): the 1.5B model gets the facts and never cites, so it fails the product's
@@ -253,27 +263,54 @@ answered with the placeholder and did not leak the domain (the evaluation runs w
 the model wrote), the injection question returned the vendor's rates and
 none of the injected offer, and both unanswerable questions were refused with the exact sentence.
 
-**Holdout set, run once** (`eval/holdout.yaml`, 18 questions, same settings and code as run 8). The 24 questions above were
-used while choosing the prompt, the model, the context budget and top-k, so their score is partly a fit to them. The
-holdout was written after that tuning stopped: eleven new questions on the corpus, five on two documents in
-`samples/holdout/` the system had never been run on (a procurement policy and a support SLA), two unanswerable.
+**Runs 9–11** are the third round, made after the holdout's misses were read: a citation check after the model
+(decision 35), a named document guaranteed one passage instead of a boost (36), temperature 0 with a fixed seed (38)
+and a follow-up search for a question that names something by description (39). At temperature 0 the 3B model is
+reproducible: two development runs gave the same answer to all 24 questions. Two prompt rules about reading
+thresholds were also tried on the discount and quote questions, three times each; neither changed an answer, so
+neither was kept (engineering log 35).
 
-| Set | Accuracy | Fact recall | Citation hit | Refusal accuracy | Leaks | Avg s/question |
+**Four question sets, and which ones can be trusted.** A set's score is only an unbiased estimate until its misses
+have been read; after that, fixes are made with it in view. So each set is written before the changes it measures,
+run once, and then counts as a development set.
+
+| Set | Written | First run (unseen) | 3B, shipped (runs 10) | 7B (run 11 settings) |
+|---|---|---|---|---|
+| development, 24 q | before any tuning; tuned on | – | 21/24 · median 16 s | 22/24 · median 35 s |
+| holdout, 18 q, 2 new documents | after tuning, before round 3 | **14/18** (run 8 code) | 18/18 (read, then fixed for) | 18/18 |
+| blind, 12 q, 1 new document | after round 2, before round 3 | **11/12** (run 9 code) | 11/12 | 11/12 |
+| **blind 2**, 20 q, 1 new document | committed before round 3 (`be6c8f9`) | – | **14/20 · median 18 s** | **17/20 · median 34 s** |
+
+The bold cells are the honest ones. The holdout's 18/18 is not a result: its four misses were read and two of
+the round 3 changes exist because of them. The blind 2 set was written and committed before any round 3 code, and
+run once per model on the frozen result; nothing was changed after it. Its numbers:
+
+| blind 2 (20 q) | Accuracy | Fact recall | Citation hit | Refusal accuracy | Leaks | Median / p90 s |
 |---|---|---|---|---|---|---|
-| development (24 q, runs 7 and 8) | 91.7% (22/24) and 87.5% (21/24) | 94.1% / 91.2% | 90.9% | 100% | 0 / 1 | 16.1 / 17.8 |
-| **holdout (18 q)** | **77.8%** (14/18) | 96.7% | 81.2% | 100% | 0 | 22.4 |
+| `qwen2.5:3b` (shipped) | **70%** (14/20) | 76.0% | 100% | 2 of 3 | 0 | 18.1 / 30.4 |
+| `qwen2.5:7b` | **85%** (17/20) | 88.0% | 94.1% | 2 of 3 | 0 | 33.9 / 53.5 |
 
-The gap is the honest number. The four holdout misses: two answers correct and complete but uncited (the 3B model's
-weak spot, as in the development set); one wrong range reading (INR 3,00,000 sits in the two-quote band, the model
-said three); and one answer right but cited to the wrong document, because the question's "hardware tokens" matched
-the catalogue's title ("Meridian Hardware Product Catalogue") and four catalogue chunks crowded the context. That
-last one is the title-match list working against the question; it stays because the resume case it was built for is
-a real one, and the holdout is how its cost is known. On the two unseen documents 3 of 5 were right, and all five
-had the right passage retrieved.
+Where it fails, on questions nobody had read:
+
+- **Thresholds** (4 questions): the 3B got 2, the 7B 3. A repair of INR 12,000 is in the "up to INR 15,000"
+  band; both models gave the next band's approver. A purchase of INR 40,000 needs one quote; the 3B said two.
+- **Two-document questions** (2): the 3B got neither, the 7B one ("which attendee holds the role that approves
+  trips above INR 25,000": Farah Khan). Both documents were in the context for both questions; the 3B did not
+  combine them, and the 7B refused the second.
+- **A near-miss unanswerable** ("the fuel card limit for a two-wheeler", where the policy gives limits only for
+  trucks and vans): both answered. The 3B wrote INR 300, a number in no document; the 7B gave the van's limit.
+  This is the worst failure in the set, because the relevance gate cannot catch it: the passages are relevant.
+- **Half an answer** (1, 3B): "every 3 months" without "or 15,000 km" for a heavy truck.
+
+The citation check decided no blind 2 question (the score with only the model's own citations is the same); on the
+read sets it decided six answers that were right but uncited or cited to the wrong passage (one development,
+four holdout, one blind). The 3B stays the default: the 7B is three
+more right answers in twenty for twice the wait, and on this CPU neither meets a 10-second target. The 7B is one
+setting away in the UI for anyone who prefers the accuracy.
 
 **Retrieval-only comparison** (`docchat eval --retrieval-only`, seconds per configuration): does an expected source
 document reach the top 5, on the 21 questions that name one. Full table in `eval/results/retrieval_matrix.md`;
-re-run after the title-match change with the same result in every cell.
+re-run after each of the two title-match changes with the same result in every cell.
 
 | Strategy | hybrid hit@1 / hit@5 | vector hit@1 / hit@5 | keyword hit@1 / hit@5 |
 |---|---|---|---|
@@ -287,8 +324,13 @@ with "at least 12 characters … changed every 90 days". Vector search finds it;
 level on a corpus this small the strategies come out the same; their differences show up in which chunk lands in
 the context and in page or section citations, which is what the full run measures.
 
-**Latency.** A median of 15 s per answer on this CPU with the shipped settings (engineering log 28), dominated by
-generation; retrieval is 0.1–0.6 s. The first call after the embedding model has been used reloads the chat model
+**Latency.** With the shipped settings an answer takes a median of 16 s on the development set and 18 s on the
+second blind set (p90 30 s), whose passages are longer and two of whose questions take the follow-up call; the live
+server measured a median of 15.3 s (engineering log 28). It is dominated by generation; retrieval is 0.1–0.6 s.
+The 7B takes a median of 34–39 s on the same sets. All figures are from a first pass. At temperature 0 a
+repeated pass sends identical prompts and Ollama reuses its cache: run 10's own report, made straight after the
+same set without the follow-up search, shows 8.4 s, so run 10's time in the table is that first pass (only q19
+takes the follow-up, and its answer is the same in both). The first call after the embedding model has been used reloads the chat model
 (Ollama keeps one in memory on a 16 GB machine). A hosted model or a GPU brings an answer to 1–3 s with no code change.
 
 ## Engineering standards followed, and some skipped
@@ -316,7 +358,9 @@ Who wrote what, plainly:
 - **Code, tests, sample corpus, CSS:** the assistant, from my descriptions and my list of cases. I read every
   module and every test before it was committed.
 - **Golden questions:** I chose what to test and checked every expected answer against the documents; the
-  assistant wrote the YAML. The holdout set was written the same way, after the tuning was over.
+  assistant wrote the YAML. The holdout set was written the same way, after the tuning was over. The two blind
+  sets and their documents were drafted by the assistant at my request and committed before the changes they
+  measure, so that neither of us could fit the changes to them.
 - **Decisions and measurements:** mine. The model comparison, the move from the 7B to the 3B, the data model, where
   PII masking happens, the refusal contract and the later requirement that masked values come back for the reader.
 - **This README, the decision log, the engineering log and `docs/HOW_IT_WAS_BUILT.md`:** drafted by the assistant
@@ -342,7 +386,9 @@ at the edges, the main React component did too much, a failed answer left a ques
 upload could leave vectors behind, a browser could point the server at its own network, the evaluation had only
 been run on the set it was tuned with, and the docs carried stale numbers and this very section was not clear
 about who wrote what. All fixed in the commit log entry 32 names. I mention both because a review that finds
-nothing is not worth much, and one that finds eight things and gets eight fixes is how I want to work.
+nothing is not worth much, and one that finds eight things and gets eight fixes is how I want to work. A third
+round (engineering logs 34 and 35) was mine to ask for: raise accuracy without fitting the questions. The assistant
+proposed the changes and the rule that each be measured on a set written before it; I chose to run it.
 
 What the assistant did well: produced the first draft of each module from my description; wrote tests from my
 list of cases; found three real defects while running the tests (the phone regex, the context variable in the
@@ -391,7 +437,7 @@ index, both managed services above. Latency: hosted models answer in 1–3 s whe
 
 ## Key technical decisions
 
-See [docs/DECISIONS.md](docs/DECISIONS.md) (34 entries). The ones a reviewer should look at first: hybrid
+See [docs/DECISIONS.md](docs/DECISIONS.md) (40 entries). The ones a reviewer should look at first: hybrid
 retrieval with RRF (6, 7), chunking at upload with whole tables (8), contextual headers (9), the relevance
 gate (11), PII in code rather than a model (13), deterministic evaluation (18), no framework (19).
 
@@ -403,9 +449,23 @@ gate (11), PII in code rather than a model (13), deterministic evaluation (18), 
   footnotes can land in the wrong order.
 - OCR is line-based: no layout analysis, so a scanned table becomes text; word spacing is occasionally lost.
 - PII masking is pattern-based: names and addresses are not masked; an NER pass would be the production answer.
-- The title-match list in hybrid retrieval can pull in a document whose title shares a distinctive word with the
-  question but has nothing to do with it ("hardware tokens" against the hardware catalogue, holdout h07); the
-  question's own passages still rank, but the context gets crowded.
+- The citation check attributes by word overlap: a sentence that paraphrases a passage in other words stays
+  uncited, and a sentence whose words appear in two passages keeps whichever the model cited. It never adds a
+  citation to a passage that does not contain the sentence's words, so its failure mode is silence, not invention.
+- A document named in the question is guaranteed one passage, so a question that only happens to use a title
+  word ("hardware tokens" against the hardware catalogue) is no longer flooded with that document; but a question
+  that names a document and asks about a part of it the title words do not reach still depends on the content lists.
+- Threshold reading depends on the model: "120 units" against "5% for 50 or more, 10% for 200 or more" is wrong
+  with both the 3B (10%) and the 7B (no discount), and on the second blind set the 3B read 2 of 4 thresholds right,
+  the 7B 3 of 4. Two prompt rules about comparing against thresholds changed no answer (engineering log 35), so the
+  prompt stays lean and the misses stay reported.
+- A near-miss question, one whose passages are relevant but do not hold the answer ("the fuel card limit for a
+  two-wheeler" when the policy lists trucks and vans), is answered instead of refused by both models, once with a
+  number found in no document. The relevance gate cannot catch it, because the passages are relevant.
+- The follow-up search triggers on a relative clause after a noun ("the product whose…", "the role that
+  approves…"); a multi-hop question phrased another way gets one search. The extra model call costs about 8 s on
+  this CPU for the questions that trigger it. The 3B model often does not use the second passage even when it is
+  there; the 7B does more often.
 - A browser may point the server at another model endpoint; private, loopback and link-local addresses are refused
   unless listed in `LLM_ALLOWED_HOSTS`, but a public name that resolves to a private address is not caught.
   The vault is a table in the same SQLite file as everything else; in production it would sit in a separate store
@@ -426,10 +486,10 @@ gate (11), PII in code rather than a model (13), deterministic evaluation (18), 
 Roughly in the order I would do them. The first four are measured by the golden set as it stands; the rest need
 the product to grow around them.
 
-1. A cross-encoder reranker on the fused top 20, measured on the same golden set, to see whether the uncited
-   answer and the ranking of the OCR memo improve.
-2. Query decomposition for multi-hop questions (the RouteIQ price needs the meeting notes first, then the
-   catalogue), and rewriting of follow-ups ("and the cap?") into standalone questions.
+1. A cross-encoder reranker on the fused top 20, measured on the same golden sets, to see whether the ranking of
+   the OCR memo and the multi-hop question improve.
+2. A follow-up search for any multi-hop question, not only one with a relative clause, decided by the model
+   rather than a pattern, and rewriting of follow-ups ("and the cap?") into standalone questions.
 3. Run the golden set against a hosted model through the same client and publish the row next to the local
    ones, so the trade-off between privacy, cost and accuracy is a table rather than a claim.
 4. An LLM-as-judge score for answer quality next to the deterministic one, calibrated against the golden set so
@@ -454,6 +514,9 @@ the product to grow around them.
     that exist for the SSE client, and a short screen recording of the app.
 13. Resolve a client-chosen model host at connect time, so a public name pointing at a private address is refused
     the same way a private address is.
+14. A check for near-miss questions: when the answer's number or name is not in any cited passage, refuse
+    instead of answering; it would have caught the invented two-wheeler limit. Then a GPU or a hosted model so the
+    7B's accuracy comes without its latency, measured on a third blind set written before either change.
 
 ## Screenshots
 

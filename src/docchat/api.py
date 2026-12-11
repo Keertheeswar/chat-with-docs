@@ -119,12 +119,13 @@ class RetrievalIn(BaseModel):
     document_ids: list[str] | None = None  # explicit per-question scope; None = the chat's own selection
     folder_ids: list[str] | None = None
     filters: dict | None = None  # {"category": "HR", "tags": ["policy"]}
+    follow_up: bool = True  # a second search when the question names something by description
 
 
 class LLMIn(BaseModel):
     base_url: str | None = None  # None = server default (Ollama)
     model: str | None = None
-    temperature: float = Field(default=0.1, ge=0, le=2)
+    temperature: float = Field(default=0.0, ge=0, le=2)
     top_p: float = Field(default=0.9, gt=0, le=1)
     top_k: int | None = Field(default=None, ge=1, le=200)
     max_tokens: int = Field(default=400, ge=50, le=4000)
@@ -223,7 +224,7 @@ def retrieval_settings(ctx: AppContext, collection_id: str, body: RetrievalIn) -
     documents = with_folder_metadata(ctx.db.list_documents(collection_id), folders)
     doc_scope = documents_in_scope(documents, folders, body.document_ids, body.folder_ids)
     scope = resolve_scope(documents, ctx.db.chunk_scope_rows(collection_id), body.filters, doc_scope)
-    return RetrievalSettings(mode=body.mode, top_k=body.top_k, chunk_ids=scope)
+    return RetrievalSettings(mode=body.mode, top_k=body.top_k, chunk_ids=scope, follow_up=body.follow_up)
 
 
 def require_collection(ctx: AppContext, collection_id: str) -> dict:

@@ -131,7 +131,7 @@
     <tr><td>Deterministic evaluation over a corpus with known facts</td><td>Facts, cited source, forbidden strings and refusal are checked by code; the same run gives the same score.</td></tr>
     <tr><td>SQLite as the source of truth, Chroma for vectors, BM25 in memory</td><td>One file to back up; two small interfaces to swap for Postgres and a managed vector store.</td></tr>
   </table>
-  <p class="legend">The full list with the rejected alternatives is in <code>docs/DECISIONS.md</code> (34 entries); what went wrong and how it was found is in <code>docs/ENGINEERING_LOG.md</code> (33 entries, each with its commit).</p>
+  <p class="legend">The full list with the rejected alternatives is in <code>docs/DECISIONS.md</code> (40 entries); what went wrong and how it was found is in <code>docs/ENGINEERING_LOG.md</code> (35 entries, each with its commit).</p>
 
   <h2>Measured</h2>
   <table>
@@ -139,12 +139,17 @@
     <tr><td>qwen2.5:7b, hybrid top-5 (power-saver profile)</td><td>22/24</td><td>91.2%</td><td>90.9%</td><td>0</td><td>77–84</td></tr>
     <tr><td>qwen2.5:1.5b, lean prompt</td><td class="bad">3/24</td><td>91.2%</td><td class="bad">4.5%</td><td>0</td><td>9.9</td></tr>
     <tr><td>qwen2.5:3b, citation rule first, top-3</td><td>21/24</td><td>–</td><td>–</td><td>0</td><td>14.9</td></tr>
-    <tr><td><b>qwen2.5:3b, shipped defaults</b></td><td class="ok"><b>22/24</b></td><td><b>94.1%</b></td><td><b>90.9%</b></td><td><b>0</b></td><td><b>16.1</b> (median 15.6)</td></tr>
+    <tr><td>qwen2.5:3b, citation rule first, all 10 cores</td><td>22/24</td><td>94.1%</td><td>90.9%</td><td>0</td><td>16.1 (median 15.6)</td></tr>
     <tr><td>Live server, 10 questions, laptop also running a browser and an editor</td><td>10/10</td><td>–</td><td>–</td><td>0</td><td>median 15.3, 11.8–29.9</td></tr>
     <tr><td>Shipped defaults re-run after the title-match change (same passages retrieved; q14 flipped)</td><td>21/24</td><td>91.2%</td><td>90.9%</td><td>1</td><td>17.8</td></tr>
-    <tr><td><b>Holdout set</b>, 18 questions written after tuning, 5 on two documents never seen before, run once</td><td>14/18</td><td>96.7%</td><td>81.2%</td><td>0</td><td>22.4</td></tr>
+    <tr><td>Holdout set, 18 questions written after tuning, 5 on two documents never seen before, first run</td><td>14/18</td><td>96.7%</td><td>81.2%</td><td>0</td><td>22.4</td></tr>
+    <tr><td>Blind set, 12 questions, 1 new document, first run (citation check in)</td><td>11/12</td><td>92.3%</td><td>100%</td><td>0</td><td>16.3</td></tr>
+    <tr><td><b>qwen2.5:3b, shipped defaults</b> (temperature 0, citation check, follow-up search), development set</td><td><b>21/24</b></td><td>91.2%</td><td>100%</td><td>1</td><td><b>16.6</b> (median 16.1)</td></tr>
+    <tr><td>qwen2.5:7b, same settings, development set</td><td>22/24</td><td>94.1%</td><td>100%</td><td>0</td><td>33.6 (median 35.0)</td></tr>
+    <tr><td><b>Second blind set</b>, 20 questions committed before the last round, run once: <b>qwen2.5:3b</b></td><td class="bad"><b>14/20</b></td><td>76.0%</td><td>100%</td><td>0</td><td>20.4 (median 18.1)</td></tr>
+    <tr><td><b>Second blind set</b>, same run: qwen2.5:7b</td><td><b>17/20</b></td><td>88.0%</td><td>94.1%</td><td>0</td><td>38.3 (median 33.9)</td></tr>
   </table>
-  <p class="legend">The development set's two misses are the same in every run: one answer right but uncited, one that needs a hop from the meeting notes to the catalogue table (multi-hop). The holdout's four: two right but uncited, one wrong range reading, one cited to the wrong document because a title word matched. Retrieval alone: the expected document is in the top 5 for 100% of the development questions that name one.</p>
+  <p class="legend">The second blind set is the number to believe: it was committed before the changes it measures and run once. Its misses are thresholds (a repair of INR 12,000 sent to the next band's approver), two-document questions, half an answer, and a near-miss question both models answered instead of refusing, the 3B with a number found in no document. The 3B stays the default because the 7B's three extra right answers cost twice the wait. Retrieval alone: the expected document is in the top 5 for 100% of the development questions that name one.</p>
 
   <h2>Known limitations</h2>
   <div class="grid two">

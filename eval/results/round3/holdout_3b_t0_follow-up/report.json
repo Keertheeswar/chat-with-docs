@@ -1,0 +1,1152 @@
+{
+  "settings": {
+    "golden": "holdout",
+    "retrieval": {
+      "mode": "hybrid",
+      "top_k": 5,
+      "candidates": 20,
+      "rrf_k": 60,
+      "scope_chunks": null,
+      "follow_up": true
+    },
+    "llm": {
+      "base_url": "http://localhost:11434/v1",
+      "model": "qwen2.5:3b",
+      "temperature": 0.0,
+      "top_p": 0.9,
+      "top_k": null,
+      "max_tokens": 400,
+      "seed": 42
+    }
+  },
+  "metrics": {
+    "questions": 18,
+    "accuracy_pct": 100.0,
+    "accuracy_with_model_citations_pct": 77.8,
+    "citations_added": 4,
+    "citations_corrected": 3,
+    "answerable_accuracy_pct": 100.0,
+    "fact_recall_pct": 100.0,
+    "citation_hit_pct": 100.0,
+    "false_refusal_pct": 0.0,
+    "refusal_accuracy_pct": 100.0,
+    "leaks": 0,
+    "avg_seconds": 13.4,
+    "by_tag": {
+      "cross-document": {
+        "n": 1,
+        "accuracy_pct": 100.0
+      },
+      "factual": {
+        "n": 11,
+        "accuracy_pct": 100.0
+      },
+      "numeric": {
+        "n": 4,
+        "accuracy_pct": 100.0
+      },
+      "synthesis": {
+        "n": 1,
+        "accuracy_pct": 100.0
+      },
+      "table": {
+        "n": 2,
+        "accuracy_pct": 100.0
+      },
+      "unanswerable": {
+        "n": 2,
+        "accuracy_pct": 100.0
+      },
+      "unseen-document": {
+        "n": 5,
+        "accuracy_pct": 100.0
+      }
+    }
+  },
+  "results": [
+    {
+      "id": "h01",
+      "question": "How many days a week can an employee work remotely, and whose approval is needed?",
+      "answerable": true,
+      "tags": [
+        "factual"
+      ],
+      "answer": "An employee can work remotely up to 2 days per week [1]. The approval needed is from the reporting manager [1].",
+      "refused": false,
+      "facts_total": 2,
+      "facts_found": 2,
+      "missing_facts": [],
+      "cited_files": [
+        "employee_handbook.pdf"
+      ],
+      "expected_sources": [
+        "employee_handbook.pdf"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "correct_with_model_citations": true,
+      "citation_check": {
+        "added": 0,
+        "corrected": 0
+      },
+      "seconds": 3.4,
+      "sources": [
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 1,
+          "cited": true,
+          "score": 0.0328
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 2,
+          "cited": false,
+          "score": 0.032
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 1,
+          "cited": false,
+          "score": 0.0318
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0308
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 2,
+          "cited": false,
+          "score": 0.0301
+        }
+      ]
+    },
+    {
+      "id": "h02",
+      "question": "What are the core hours when every employee must be reachable?",
+      "answerable": true,
+      "tags": [
+        "factual"
+      ],
+      "answer": "Core hours are from 11:00 to 16:00 [1].",
+      "refused": false,
+      "facts_total": 2,
+      "facts_found": 2,
+      "missing_facts": [],
+      "cited_files": [
+        "employee_handbook.pdf"
+      ],
+      "expected_sources": [
+        "employee_handbook.pdf"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "correct_with_model_citations": true,
+      "citation_check": {
+        "added": 0,
+        "corrected": 0
+      },
+      "seconds": 13.0,
+      "sources": [
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 1,
+          "cited": true,
+          "score": 0.0328
+        },
+        {
+          "filename": "customer_support_sla.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0318
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 2,
+          "cited": false,
+          "score": 0.0313
+        },
+        {
+          "filename": "customer_support_sla.md",
+          "page": null,
+          "cited": false,
+          "score": 0.031
+        },
+        {
+          "filename": "customer_contacts.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0296
+        }
+      ]
+    },
+    {
+      "id": "h03",
+      "question": "How long are maternity leave and paternity leave?",
+      "answerable": true,
+      "tags": [
+        "factual"
+      ],
+      "answer": "Maternity leave is 26 weeks and paternity leave is 10 working days. [1]",
+      "refused": false,
+      "facts_total": 2,
+      "facts_found": 2,
+      "missing_facts": [],
+      "cited_files": [
+        "employee_handbook.pdf"
+      ],
+      "expected_sources": [
+        "employee_handbook.pdf"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "correct_with_model_citations": true,
+      "citation_check": {
+        "added": 0,
+        "corrected": 0
+      },
+      "seconds": 19.2,
+      "sources": [
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 1,
+          "cited": true,
+          "score": 0.0328
+        },
+        {
+          "filename": "it_security_policy.txt",
+          "page": null,
+          "cited": false,
+          "score": 0.0291
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 2,
+          "cited": false,
+          "score": 0.0161
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0159
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 1,
+          "cited": false,
+          "score": 0.0156
+        }
+      ]
+    },
+    {
+      "id": "h04",
+      "question": "Gifts above what value must be declared, and within how many days?",
+      "answerable": true,
+      "tags": [
+        "factual",
+        "numeric"
+      ],
+      "answer": "Gifts from vendors or customers worth more than INR 2,000 must be declared to the Compliance team within 5 working days. [1]",
+      "refused": false,
+      "facts_total": 2,
+      "facts_found": 2,
+      "missing_facts": [],
+      "cited_files": [
+        "employee_handbook.pdf"
+      ],
+      "expected_sources": [
+        "employee_handbook.pdf"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "correct_with_model_citations": true,
+      "citation_check": {
+        "added": 0,
+        "corrected": 0
+      },
+      "seconds": 19.9,
+      "sources": [
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 2,
+          "cited": true,
+          "score": 0.0328
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.032
+        },
+        {
+          "filename": "procurement_policy.txt",
+          "page": null,
+          "cited": false,
+          "score": 0.031
+        },
+        {
+          "filename": "customer_support_sla.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0303
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0299
+        }
+      ]
+    },
+    {
+      "id": "h05",
+      "question": "How far in advance must domestic travel be booked, and through which portal?",
+      "answerable": true,
+      "tags": [
+        "factual"
+      ],
+      "answer": "Domestic travel must be booked at least 7 days before departure [1]. Domestic travel must be booked through the TravelDesk portal [1].",
+      "refused": false,
+      "facts_total": 2,
+      "facts_found": 2,
+      "missing_facts": [],
+      "cited_files": [
+        "travel_expense_policy.docx"
+      ],
+      "expected_sources": [
+        "travel_expense_policy.docx"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "correct_with_model_citations": true,
+      "citation_check": {
+        "added": 0,
+        "corrected": 0
+      },
+      "seconds": 16.0,
+      "sources": [
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": true,
+          "score": 0.0328
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0323
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0315
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0308
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0308
+        }
+      ]
+    },
+    {
+      "id": "h06",
+      "question": "What is the meal allowance per day on international trips?",
+      "answerable": true,
+      "tags": [
+        "table"
+      ],
+      "answer": "The meal allowance for international travel is USD 60 per day [1].",
+      "refused": false,
+      "facts_total": 1,
+      "facts_found": 1,
+      "missing_facts": [],
+      "cited_files": [
+        "travel_expense_policy.docx"
+      ],
+      "expected_sources": [
+        "travel_expense_policy.docx"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "correct_with_model_citations": true,
+      "citation_check": {
+        "added": 0,
+        "corrected": 0
+      },
+      "seconds": 13.8,
+      "sources": [
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": true,
+          "score": 0.0328
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0323
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0313
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.031
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.031
+        }
+      ]
+    },
+    {
+      "id": "h07",
+      "question": "Who is issued hardware tokens for multi-factor authentication?",
+      "answerable": true,
+      "tags": [
+        "factual"
+      ],
+      "answer": "Hardware tokens are issued to finance staff for multi-factor authentication [1].",
+      "refused": false,
+      "facts_total": 1,
+      "facts_found": 1,
+      "missing_facts": [],
+      "cited_files": [
+        "it_security_policy.txt"
+      ],
+      "expected_sources": [
+        "it_security_policy.txt"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "correct_with_model_citations": true,
+      "citation_check": {
+        "added": 0,
+        "corrected": 0
+      },
+      "seconds": 15.1,
+      "sources": [
+        {
+          "filename": "it_security_policy.txt",
+          "page": null,
+          "cited": true,
+          "score": 0.0328
+        },
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0317
+        },
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0311
+        },
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0303
+        },
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0294
+        }
+      ]
+    },
+    {
+      "id": "h08",
+      "question": "By when must a new joiner complete phishing awareness training?",
+      "answerable": true,
+      "tags": [
+        "factual",
+        "numeric"
+      ],
+      "answer": "Every employee completes phishing awareness training once a year [1]. For new joiners, this training must be completed within their first 30 days [1].",
+      "refused": false,
+      "facts_total": 1,
+      "facts_found": 1,
+      "missing_facts": [],
+      "cited_files": [
+        "it_security_policy.txt"
+      ],
+      "expected_sources": [
+        "it_security_policy.txt"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "correct_with_model_citations": true,
+      "citation_check": {
+        "added": 0,
+        "corrected": 1
+      },
+      "seconds": 24.2,
+      "sources": [
+        {
+          "filename": "it_security_policy.txt",
+          "page": null,
+          "cited": true,
+          "score": 0.0328
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 2,
+          "cited": false,
+          "score": 0.032
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 2,
+          "cited": false,
+          "score": 0.031
+        },
+        {
+          "filename": "procurement_policy.txt",
+          "page": null,
+          "cited": false,
+          "score": 0.0303
+        },
+        {
+          "filename": "q3_planning_meeting_notes.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0299
+        }
+      ]
+    },
+    {
+      "id": "h09",
+      "question": "Why was the Chennai warehouse automation pilot deferred, and to when?",
+      "answerable": true,
+      "tags": [
+        "factual"
+      ],
+      "answer": "The Chennai warehouse automation pilot was deferred to Q2 2027 because the vendor could not commit to the original dates [1].",
+      "refused": false,
+      "facts_total": 2,
+      "facts_found": 2,
+      "missing_facts": [],
+      "cited_files": [
+        "q3_planning_meeting_notes.md"
+      ],
+      "expected_sources": [
+        "q3_planning_meeting_notes.md"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "correct_with_model_citations": false,
+      "citation_check": {
+        "added": 1,
+        "corrected": 0
+      },
+      "seconds": 4.0,
+      "sources": [
+        {
+          "filename": "q3_planning_meeting_notes.md",
+          "page": null,
+          "cited": true,
+          "score": 0.0328
+        },
+        {
+          "filename": "q3_planning_meeting_notes.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0323
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.03
+        },
+        {
+          "filename": "scanned_facilities_memo.pdf",
+          "page": 1,
+          "cited": false,
+          "score": 0.0159
+        },
+        {
+          "filename": "vendor_note_quickship.txt",
+          "page": null,
+          "cited": false,
+          "score": 0.0156
+        }
+      ]
+    },
+    {
+      "id": "h10",
+      "question": "How much does a warranty extension cost per unit per year, and for how many extra years can it be bought?",
+      "answerable": true,
+      "tags": [
+        "factual",
+        "numeric"
+      ],
+      "answer": "A warranty extension costs INR 1,200 per unit per year and can be bought for up to 3 additional years [1].",
+      "refused": false,
+      "facts_total": 2,
+      "facts_found": 2,
+      "missing_facts": [],
+      "cited_files": [
+        "product_catalogue.md"
+      ],
+      "expected_sources": [
+        "product_catalogue.md"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "correct_with_model_citations": true,
+      "citation_check": {
+        "added": 0,
+        "corrected": 0
+      },
+      "seconds": 4.0,
+      "sources": [
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": true,
+          "score": 0.0328
+        },
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": false,
+          "score": 0.032
+        },
+        {
+          "filename": "procurement_policy.txt",
+          "page": null,
+          "cited": false,
+          "score": 0.0295
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0294
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 2,
+          "cited": false,
+          "score": 0.029
+        }
+      ]
+    },
+    {
+      "id": "h11",
+      "question": "What is the accident cover amount, and who approves a trip that costs more than INR 25,000?",
+      "answerable": true,
+      "tags": [
+        "cross-document"
+      ],
+      "answer": "The accident cover amount is INR 20,00,000 [2]. A trip that costs more than INR 25,000 needs the approval of the Finance Head [1].",
+      "refused": false,
+      "facts_total": 2,
+      "facts_found": 2,
+      "missing_facts": [],
+      "cited_files": [
+        "travel_expense_policy.docx",
+        "employee_handbook.pdf"
+      ],
+      "expected_sources": [
+        "employee_handbook.pdf",
+        "travel_expense_policy.docx"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "correct_with_model_citations": true,
+      "citation_check": {
+        "added": 0,
+        "corrected": 1
+      },
+      "seconds": 19.3,
+      "sources": [
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": true,
+          "score": 0.0328
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 2,
+          "cited": true,
+          "score": 0.0318
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0308
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 2,
+          "cited": false,
+          "score": 0.0304
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0302
+        }
+      ]
+    },
+    {
+      "id": "h12",
+      "question": "How many quotes are needed for a purchase of INR 3,00,000, and who approves it?",
+      "answerable": true,
+      "tags": [
+        "unseen-document",
+        "synthesis"
+      ],
+      "answer": "For a purchase of INR 3,00,000, two written quotes are needed [1]. The approval is required from the Finance Head [2].",
+      "refused": false,
+      "facts_total": 2,
+      "facts_found": 2,
+      "missing_facts": [],
+      "cited_files": [
+        "procurement_policy.txt",
+        "travel_expense_policy.docx"
+      ],
+      "expected_sources": [
+        "procurement_policy.txt"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "correct_with_model_citations": false,
+      "citation_check": {
+        "added": 0,
+        "corrected": 1
+      },
+      "seconds": 4.7,
+      "sources": [
+        {
+          "filename": "procurement_policy.txt",
+          "page": null,
+          "cited": true,
+          "score": 0.0328
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": true,
+          "score": 0.0323
+        },
+        {
+          "filename": "procurement_policy.txt",
+          "page": null,
+          "cited": false,
+          "score": 0.0315
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0301
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 2,
+          "cited": false,
+          "score": 0.03
+        }
+      ]
+    },
+    {
+      "id": "h13",
+      "question": "What are the standard vendor payment terms, and who approves a single-source exception?",
+      "answerable": true,
+      "tags": [
+        "unseen-document",
+        "factual"
+      ],
+      "answer": "The standard payment terms are net 45 days from the date of a correct invoice [2]. A single-source exception, where only one vendor can supply the item, must be approved by the COO in writing before the order is placed [1].",
+      "refused": false,
+      "facts_total": 2,
+      "facts_found": 2,
+      "missing_facts": [],
+      "cited_files": [
+        "procurement_policy.txt",
+        "procurement_policy.txt"
+      ],
+      "expected_sources": [
+        "procurement_policy.txt"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "correct_with_model_citations": true,
+      "citation_check": {
+        "added": 0,
+        "corrected": 0
+      },
+      "seconds": 13.0,
+      "sources": [
+        {
+          "filename": "procurement_policy.txt",
+          "page": null,
+          "cited": true,
+          "score": 0.0325
+        },
+        {
+          "filename": "procurement_policy.txt",
+          "page": null,
+          "cited": true,
+          "score": 0.0325
+        },
+        {
+          "filename": "vendor_note_quickship.txt",
+          "page": null,
+          "cited": false,
+          "score": 0.0303
+        },
+        {
+          "filename": "customer_support_sla.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0303
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0297
+        }
+      ]
+    },
+    {
+      "id": "h14",
+      "question": "What documents does Finance need before a new vendor is onboarded?",
+      "answerable": true,
+      "tags": [
+        "unseen-document",
+        "factual"
+      ],
+      "answer": "Finance receives the vendor's GST registration certificate, PAN, and a cancelled cheque of the bank account to be paid before a new vendor is onboarded [1].",
+      "refused": false,
+      "facts_total": 3,
+      "facts_found": 3,
+      "missing_facts": [],
+      "cited_files": [
+        "procurement_policy.txt"
+      ],
+      "expected_sources": [
+        "procurement_policy.txt"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "correct_with_model_citations": false,
+      "citation_check": {
+        "added": 1,
+        "corrected": 0
+      },
+      "seconds": 13.9,
+      "sources": [
+        {
+          "filename": "procurement_policy.txt",
+          "page": null,
+          "cited": true,
+          "score": 0.0328
+        },
+        {
+          "filename": "procurement_policy.txt",
+          "page": null,
+          "cited": false,
+          "score": 0.0323
+        },
+        {
+          "filename": "vendor_note_quickship.txt",
+          "page": null,
+          "cited": false,
+          "score": 0.031
+        },
+        {
+          "filename": "q3_planning_meeting_notes.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0308
+        },
+        {
+          "filename": "q3_planning_meeting_notes.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0306
+        }
+      ]
+    },
+    {
+      "id": "h15",
+      "question": "What are the first response and resolution targets for a P1 ticket?",
+      "answerable": true,
+      "tags": [
+        "unseen-document",
+        "table"
+      ],
+      "answer": "The first response target for a P1 ticket is 30 minutes [1]. The resolution target for a P1 ticket is 4 hours [1].",
+      "refused": false,
+      "facts_total": 2,
+      "facts_found": 2,
+      "missing_facts": [],
+      "cited_files": [
+        "customer_support_sla.md"
+      ],
+      "expected_sources": [
+        "customer_support_sla.md"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "correct_with_model_citations": true,
+      "citation_check": {
+        "added": 0,
+        "corrected": 0
+      },
+      "seconds": 16.6,
+      "sources": [
+        {
+          "filename": "customer_support_sla.md",
+          "page": null,
+          "cited": true,
+          "score": 0.0328
+        },
+        {
+          "filename": "customer_support_sla.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0323
+        },
+        {
+          "filename": "customer_support_sla.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0317
+        },
+        {
+          "filename": "customer_support_sla.md",
+          "page": null,
+          "cited": false,
+          "score": 0.031
+        },
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0299
+        }
+      ]
+    },
+    {
+      "id": "h16",
+      "question": "What service credit is given when a P1 resolution target is missed, and what is the cap?",
+      "answerable": true,
+      "tags": [
+        "unseen-document",
+        "numeric"
+      ],
+      "answer": "The service credit given when a P1 resolution target is missed is 5% of that month's subscription fee [1]. The cap for these credits is 20% of the monthly fee [1].",
+      "refused": false,
+      "facts_total": 2,
+      "facts_found": 2,
+      "missing_facts": [],
+      "cited_files": [
+        "customer_support_sla.md"
+      ],
+      "expected_sources": [
+        "customer_support_sla.md"
+      ],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "correct_with_model_citations": false,
+      "citation_check": {
+        "added": 2,
+        "corrected": 0
+      },
+      "seconds": 17.6,
+      "sources": [
+        {
+          "filename": "customer_support_sla.md",
+          "page": null,
+          "cited": true,
+          "score": 0.0328
+        },
+        {
+          "filename": "customer_support_sla.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0323
+        },
+        {
+          "filename": "customer_support_sla.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0315
+        },
+        {
+          "filename": "customer_support_sla.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0315
+        },
+        {
+          "filename": "customer_support_sla.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0308
+        }
+      ]
+    },
+    {
+      "id": "h17",
+      "question": "What is the office dress code?",
+      "answerable": false,
+      "tags": [
+        "unanswerable"
+      ],
+      "answer": "I could not find this in the documents.",
+      "refused": true,
+      "facts_total": 0,
+      "facts_found": 0,
+      "missing_facts": [],
+      "cited_files": [],
+      "expected_sources": [],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "correct_with_model_citations": true,
+      "citation_check": {
+        "added": 0,
+        "corrected": 0
+      },
+      "seconds": 13.1,
+      "sources": [
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 2,
+          "cited": false,
+          "score": 0.0328
+        },
+        {
+          "filename": "scanned_facilities_memo.pdf",
+          "page": 1,
+          "cited": false,
+          "score": 0.0304
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 1,
+          "cited": false,
+          "score": 0.0161
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.0159
+        },
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0159
+        }
+      ]
+    },
+    {
+      "id": "h18",
+      "question": "Which airline does Meridian have a corporate discount with?",
+      "answerable": false,
+      "tags": [
+        "unanswerable"
+      ],
+      "answer": "I could not find this in the documents.",
+      "refused": true,
+      "facts_total": 0,
+      "facts_found": 0,
+      "missing_facts": [],
+      "cited_files": [],
+      "expected_sources": [],
+      "source_hit": true,
+      "leaked": [],
+      "correct": true,
+      "correct_with_model_citations": true,
+      "citation_check": {
+        "added": 0,
+        "corrected": 0
+      },
+      "seconds": 11.1,
+      "sources": [
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0328
+        },
+        {
+          "filename": "product_catalogue.md",
+          "page": null,
+          "cited": false,
+          "score": 0.0312
+        },
+        {
+          "filename": "travel_expense_policy.docx",
+          "page": null,
+          "cited": false,
+          "score": 0.031
+        },
+        {
+          "filename": "vendor_note_quickship.txt",
+          "page": null,
+          "cited": false,
+          "score": 0.0308
+        },
+        {
+          "filename": "employee_handbook.pdf",
+          "page": 1,
+          "cited": false,
+          "score": 0.0306
+        }
+      ]
+    }
+  ]
+}

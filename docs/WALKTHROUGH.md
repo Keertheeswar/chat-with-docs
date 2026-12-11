@@ -96,7 +96,7 @@ works in any browser. For DOCX and text files the stored original opens directly
 ![Sources and trace](screenshots/07_sources_trace_and_query_settings.png)
 
 The drawer lists every passage the model was shown with its vector score, keyword rank, fused rank and why it was
-included, plus the trace: candidates, best similarity, context characters, citations removed, personal data
+included, plus the trace: candidates, best similarity, context characters, citations removed, citations the check added or moved, the follow-up search if one ran, personal data
 revealed or masked, and the exact retrieval and model settings the answer was produced with.
 
 ## 13. A scoped chat: the chips follow the knowledge, personal data comes back from the vault
@@ -146,7 +146,8 @@ seconds instead of fifteen, and still only ever sees placeholders for personal d
 The 24-question golden set runs with the current settings and scores deterministically: expected facts present, an
 expected source cited, nothing forbidden leaked, unanswerable questions refused. Every run is stored and listed, so
 two settings can be compared side by side; the committed reports in `eval/results/` are the same data. The holdout
-set (`eval/holdout.yaml`) is listed too once its two extra documents are in the garden.
+set (`eval/holdout.yaml`) and the two blind sets (`eval/blind.yaml`, `eval/blind2.yaml`) are listed too once their
+extra documents are in the garden.
 
 ## 18b. Deleting anything asks first
 

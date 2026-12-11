@@ -53,6 +53,7 @@ class RetrievalSettings:
     candidates: int = 20  # depth of each ranked list before fusion
     rrf_k: int = 60  # standard RRF constant; higher flattens the difference between rank 1 and rank 10
     chunk_ids: tuple[str, ...] | None = None  # scope: only these chunks (document + chunk metadata filters resolved upstream)
+    follow_up: bool = True  # resolve a thing named by description with one model call, then search again (answer.py)
 
     def __post_init__(self) -> None:
         if self.mode not in MODES:
@@ -61,7 +62,7 @@ class RetrievalSettings:
             raise ValueError("top_k must be between 1 and 20")
 
     def public(self) -> dict:
-        return {"mode": self.mode, "top_k": self.top_k, "candidates": self.candidates, "rrf_k": self.rrf_k, "scope_chunks": None if self.chunk_ids is None else len(self.chunk_ids)}
+        return {"mode": self.mode, "top_k": self.top_k, "candidates": self.candidates, "rrf_k": self.rrf_k, "scope_chunks": None if self.chunk_ids is None else len(self.chunk_ids), "follow_up": self.follow_up}
 
 
 @dataclass(frozen=True)
@@ -86,6 +87,7 @@ class Retrieved:
     similarity: float | None = None  # cosine similarity when the vector list saw it
     bm25: float | None = None
     title_match: bool = False  # the question names this chunk's document
+    follow_up: str | None = None  # found by the second search, for this resolved name (answer.py)
 
     @property
     def why(self) -> str:
@@ -96,6 +98,8 @@ class Retrieved:
             parts.append(f"keyword #{self.keyword_rank} (bm25 {self.bm25:.1f})")
         if self.title_match:
             parts.append("document named in the question")
+        if self.follow_up:
+            parts.append(f"follow-up search for '{self.follow_up}'")
         return ", ".join(parts)
 
 
@@ -111,15 +115,19 @@ class KeywordIndex:
     ids: list[str] = field(default_factory=list)
     vocab: list[frozenset[str]] = field(default_factory=list)  # tokens per chunk: BM25+ scores every chunk, we keep only real matches
     titles: list[frozenset[str]] = field(default_factory=list)  # distinctive title words per chunk, see build()
+    docs: list[str] = field(default_factory=list)  # document id per chunk
     _bm25: BM25Plus | None = None
 
     @classmethod
     def build(cls, chunks: list[dict], titles: dict[str, str] | None = None) -> KeywordIndex:
         corpus = [tokenize(c["embed_text"]) for c in chunks]
-        index = cls(ids=[c["id"] for c in chunks], vocab=[frozenset(t) for t in corpus])
+        index = cls(ids=[c["id"] for c in chunks], vocab=[frozenset(t) for t in corpus], docs=[c.get("document_id", "") for c in chunks])
         index.titles = [distinctive_title_words(titles or {}).get(c.get("document_id", ""), frozenset()) for c in chunks]
         index._bm25 = BM25Plus(corpus) if corpus else None
         return index
+
+    def document_of(self, chunk_id: str) -> str:
+        return self.docs[self.ids.index(chunk_id)] if chunk_id in self.ids else ""
 
     def title_matches(self, query: str, allowed: set[str] | None = None) -> list[str]:
         """Chunks of documents the question names, best BM25 match to the question first.
@@ -127,7 +135,8 @@ class KeywordIndex:
         "Names" means the question contains a distinctive word of the document's title (see distinctive_title_words),
         so "the resume" or "the travel policy" reaches that document, while "policy" alone, shared by three titles,
         matches nothing. Within the named document, chunks that also share words with the question come first, so a
-        long document contributes its relevant pages rather than its first pages.
+        long document contributes its relevant pages rather than its first pages. The retriever uses this list as a
+        guarantee of one passage per named document, not as a boost: see Retriever.search_steps.
         """
         terms = tokenize(query)
         matched = [i for i, title in enumerate(self.titles) if title & set(terms) and (allowed is None or self.ids[i] in allowed)]
@@ -195,8 +204,7 @@ class Retriever:
         title_hits: list[str] = []
         if settings.mode == "hybrid":
             # A question that names a document ("the resume", "the travel policy") should reach that document even
-            # when its wording matches no passage. Chunks of documents whose title has a distinctive word in common
-            # with the question form a third ranked list for the fusion below.
+            # when its wording matches no passage. The named documents' chunks, best match first, are used below.
             title_hits = self.keyword_index(collection_id).title_matches(query, allowed)[: settings.candidates]
 
         t = time.perf_counter()
@@ -215,12 +223,27 @@ class Retriever:
             r = touch(chunk_id)
             r.keyword_rank, r.bm25 = rank, score
             r.score += 1.0 / (settings.rrf_k + rank) if settings.mode == "hybrid" else score
-        for rank, chunk_id in enumerate(title_hits, start=1):
-            r = touch(chunk_id)
-            r.title_match = True
-            r.score += 1.0 / (settings.rrf_k + rank)
 
         ranked = sorted(fused.values(), key=lambda r: -r.score)[: settings.top_k]
+        if title_hits:
+            # A named document is guaranteed one passage in the top-k, no more. When its own content already put a
+            # chunk there, nothing changes: the title is not a boost, so a question that merely uses a title word
+            # ("hardware tokens" against "Meridian Hardware Product Catalogue") is not flooded with that document.
+            # When it is absent, its best-matching chunk takes the last slot, marked so the trace says why.
+            index = self.keyword_index(collection_id)
+            present = {index.document_of(r.chunk["id"]) for r in ranked}
+            named: list[Retrieved] = []
+            for chunk_id in title_hits:  # best chunk of each named document comes first in this list
+                doc_id = index.document_of(chunk_id)
+                if doc_id in present:
+                    continue
+                r = touch(chunk_id)
+                r.title_match = True
+                r.score += 1.0 / (settings.rrf_k + 1)
+                named.append(r)
+                present.add(doc_id)
+            if named:
+                ranked = sorted(ranked[: max(settings.top_k - len(named), 0)] + named, key=lambda r: -r.score)
         rows = self.db.chunks_by_ids([r.chunk["id"] for r in ranked])
         out = []
         for r in ranked:

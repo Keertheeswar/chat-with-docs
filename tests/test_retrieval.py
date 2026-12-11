@@ -89,12 +89,29 @@ def test_hybrid_reaches_a_document_named_in_the_question(ctx, handbook, tmp_path
     resume = tmp_path / "Jane_Doe_Resume.md"
     resume.write_text("# Jane Doe\n\nSenior engineer, Chennai.\n\nExperience: ten years building logistics software.", encoding="utf-8")
     r = ingest_handbook(ctx, resume)
-    hits = ctx.retriever.search("col_1", "what is the person's name in the resume?", RetrievalSettings(mode="hybrid", top_k=3))
-    assert any(h.chunk["document_id"] == r.document_id and h.title_match for h in hits)
-    assert any("document named in the question" in h.why for h in hits)
+    # Every word of this question points at the handbook; only "resume" names the other document. The handbook
+    # keeps the top slots on its content, and the resume is guaranteed the last one, marked as named.
+    hits = ctx.retriever.search("col_1", "how many days of annual leave accrue each month, and does the resume say?", RetrievalSettings(mode="hybrid", top_k=2))
+    assert hits[0].chunk["document_id"] != r.document_id
+    named = [h for h in hits if h.chunk["document_id"] == r.document_id]
+    assert len(named) == 1 and named[0].title_match and "document named in the question" in named[0].why
     # vector and keyword modes stay pure: no title list is mixed in
     hits = ctx.retriever.search("col_1", "what is the person's name in the resume?", RetrievalSettings(mode="vector", top_k=3))
     assert not any(h.title_match for h in hits)
+
+
+def test_a_title_word_in_the_question_is_not_a_boost(ctx, tmp_path):
+    # The holdout question that found this: "hardware tokens" shares a word with "Meridian Hardware Product
+    # Catalogue", whose chunks used to crowd out the security policy that holds the answer.
+    catalogue = tmp_path / "product_catalogue.md"
+    catalogue.write_text("# Meridian Hardware Product Catalogue\n\n" + "\n\n".join(f"## Model {i}\n\nHardware model {i}: a ruggedised scanner with a two-year warranty, list price INR {i},000." for i in range(1, 9)), encoding="utf-8")
+    security = tmp_path / "it_security_policy.txt"
+    security.write_text("MFA is mandatory for email and VPN. Hardware tokens are issued to finance staff; everyone else uses the authenticator app.", encoding="utf-8")
+    ingest_handbook(ctx, catalogue)
+    sec = ingest_handbook(ctx, security)
+    hits = ctx.retriever.search("col_1", "Who is issued hardware tokens for multi-factor authentication?", RetrievalSettings(mode="hybrid", top_k=5))
+    assert hits[0].chunk["document_id"] == sec.document_id  # the passage with the answer stays first
+    assert sum(h.title_match for h in hits) <= 1  # the catalogue gets at most its one guaranteed slot, never a boost
 
 
 def test_distinctive_title_words_drop_shared_and_filler_words():
