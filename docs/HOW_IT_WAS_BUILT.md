@@ -10,6 +10,14 @@ tests and the golden set settled every disagreement.
 This page is the short version: the system as it is, why it is shaped that way, and what went wrong on the way.
 The detail is in `docs/DECISIONS.md` and `docs/ENGINEERING_LOG.md`, each entry with its commit.
 
+## What this is, in one paragraph
+
+A showcase of retrieval-augmented generation done properly, end to end: documents in, grounded and cited answers
+out, with every step measurable and visible. The RAG pipeline is the substance; the interface on top of it (the
+home screen, the knowledge garden, the agent chats, the live pipeline, the citation viewer) is there so that the
+substance can be seen and judged without reading the code. Nothing in the UI does work the library does not
+already do.
+
 ## How we worked
 
 - Start from the knowledge we already have: a local Qwen model, deterministic tests with fakes, a golden set.
@@ -54,14 +62,6 @@ with numbered passages → stream → remove citations that point outside the pa
 - **A chat picks its knowledge first.** A folder or a file, saved on the chat, applied to every question; the
   filter chips follow it.
 
-## What this is, in one paragraph
-
-A showcase of retrieval-augmented generation done properly, end to end: documents in, grounded and cited answers
-out, with every step measurable and visible. The RAG pipeline is the substance; the interface on top of it (the
-home screen, the knowledge garden, the agent chats, the live pipeline, the citation viewer) is there so that the
-substance can be seen and judged without reading the code. Nothing in the UI does work the library does not
-already do.
-
 ## What was achieved
 
 - 22 of 24 golden questions correct, 94.1% of expected facts present, 90.9% of answers citing the expected
@@ -95,18 +95,6 @@ The client needs only a URL and a key, so a hosted model is a setting, not a cha
 Running the whole app in the cloud follows the lines the code is already split on: a stateless API, storage
 behind two small interfaces, a model behind one client. The README's "Productionising on a hyperscaler" table
 maps each piece to a managed service.
-
-## Suggested improvements, in the order I would do them
-
-1. A cross-encoder reranker on the fused top 20, measured on the same golden set.
-2. Query decomposition for multi-hop questions, and rewriting of follow-ups into standalone questions.
-3. Named-entity recognition at upload for names and addresses, feeding the same vault.
-4. Ingestion as a background job with progress, so large uploads do not hold a request.
-5. The evaluation in CI, blocking a deploy when accuracy drops; sampled production questions reviewed with the
-   thumbs-up and thumbs-down already collected.
-6. An LLM-as-judge score for answer quality next to the deterministic one, calibrated on the golden set.
-7. Postgres and a managed vector store behind the two existing interfaces; authentication and per-collection
-   access.
 
 ## Changes along the way
 
@@ -157,3 +145,15 @@ What the project looked like at the start and what it became, in the order it ha
   and the fixed refusal.
 - **Environment:** the corporate npm registry did not resolve, so `npm install` is left to a connected machine;
   pip's resolver hung on the OCR extra, so it is installed separately and stays optional.
+
+## Suggested improvements, in the order I would do them
+
+1. A cross-encoder reranker on the fused top 20, measured on the same golden set.
+2. Query decomposition for multi-hop questions, and rewriting of follow-ups into standalone questions.
+3. Named-entity recognition at upload for names and addresses, feeding the same vault.
+4. Ingestion as a background job with progress, so large uploads do not hold a request.
+5. The evaluation in CI, blocking a deploy when accuracy drops; sampled production questions reviewed with the
+   thumbs-up and thumbs-down already collected.
+6. An LLM-as-judge score for answer quality next to the deterministic one, calibrated on the golden set.
+7. Postgres and a managed vector store behind the two existing interfaces; authentication and per-collection
+   access.
