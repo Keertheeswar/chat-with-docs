@@ -157,7 +157,7 @@ What the project looked like at the start and what it became, in the order it ha
 - **An outside review found eight things I had not.** A path check missing in the SPA fallback, headings indexed as
   chunks of their own, an upload that blocked the event loop, a missing lockfile that made the Docker and CI paths
   untrue, a scratch file committed, config drift, loose typing in the frontend, and the README's own-words sections
-  shipped with their markers. All eight fixed in one commit, `dd080e2` (engineering log 31).
+  shipped with their markers. All eight fixed in one commit, `4a2a2cd` (engineering log 31).
 - **A second review found eight more, and one of them was about me.** The title match counted any three-letter word
   shared with a title, so "policy" matched three documents; the browser's SSE reader and Markdown renderer were
   hand-written and wrong at the edges; the main React component held twenty pieces of state; a failed answer left the
