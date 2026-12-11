@@ -54,6 +54,60 @@ with numbered passages → stream → remove citations that point outside the pa
 - **A chat picks its knowledge first.** A folder or a file, saved on the chat, applied to every question; the
   filter chips follow it.
 
+## What this is, in one paragraph
+
+A showcase of retrieval-augmented generation done properly, end to end: documents in, grounded and cited answers
+out, with every step measurable and visible. The RAG pipeline is the substance; the interface on top of it (the
+home screen, the knowledge garden, the agent chats, the live pipeline, the citation viewer) is there so that the
+substance can be seen and judged without reading the code. Nothing in the UI does work the library does not
+already do.
+
+## What was achieved
+
+- 22 of 24 golden questions correct, 94.1% of expected facts present, 90.9% of answers citing the expected
+  source, every unanswerable question refused with the exact sentence, zero PII leaks, injection text ignored.
+- The expected document reaches the top 5 for every question that names one, with hybrid retrieval.
+- Answers in about 15 s on a laptop CPU with a 3B model, down from 191 s; every stage timed and shown.
+- Personal data never reaches the model, the index or the logs, and the owner still reads the real values.
+- 69 tests that run in a second without a model; a deterministic evaluation that can be re-run by anyone.
+
+## Known limitations
+
+- **Speed on a CPU.** A 3B model reading 450 tokens of passages and writing the answer is 12–16 s. The
+  10-second target needs a GPU or a hosted model.
+- **Single-shot retrieval.** A question that needs a value from one document to find a second one is missed.
+- **Small-model habits.** The 3B model sometimes answers correctly without a citation, and arithmetic across
+  passages is unreliable.
+- **Pattern-based PII.** Emails, phones, PAN, Aadhaar, cards and IPs are masked; names and addresses are not.
+- **Extraction heuristics.** PDF headings are guessed from short lines; OCR is line-based.
+- **Single machine.** SQLite, in-memory BM25, no authentication, synchronous ingestion: right for a prototype
+  that runs on your own laptop, not for many users.
+
+## What changes with a cloud model
+
+The client needs only a URL and a key, so a hosted model is a setting, not a change. What it buys:
+
+- **Latency:** one to three seconds per answer instead of fifteen.
+- **Accuracy:** a larger model closes the two remaining misses (the uncited answer and the multi-hop question)
+  and does the arithmetic the 3B gets wrong; the same golden set measures it.
+- **Privacy stays local:** the vault never leaves the machine; the hosted model receives placeholders only.
+
+Running the whole app in the cloud follows the lines the code is already split on: a stateless API, storage
+behind two small interfaces, a model behind one client. The README's "Productionising on a hyperscaler" table
+maps each piece to a managed service.
+
+## Suggested improvements, in the order I would do them
+
+1. A cross-encoder reranker on the fused top 20, measured on the same golden set.
+2. Query decomposition for multi-hop questions, and rewriting of follow-ups into standalone questions.
+3. Named-entity recognition at upload for names and addresses, feeding the same vault.
+4. Ingestion as a background job with progress, so large uploads do not hold a request.
+5. The evaluation in CI, blocking a deploy when accuracy drops; sampled production questions reviewed with the
+   thumbs-up and thumbs-down already collected.
+6. An LLM-as-judge score for answer quality next to the deterministic one, calibrated on the golden set.
+7. Postgres and a managed vector store behind the two existing interfaces; authentication and per-collection
+   access.
+
 ## Difficulties, and how they were fixed
 
 - **An answer took 191 seconds.** Retrieval took 80 ms; the laptop was on its power-saver profile at 740 MHz.
