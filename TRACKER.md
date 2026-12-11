@@ -22,6 +22,7 @@ Repository: https://github.com/Keertheeswar/chat-with-docs
 | 15 | Answers in ~10 s: root cause was the laptop's power-saver profile (CPU at 740 MHz); model comparison 7B / 3B / 1.5B on the golden set; `qwen2.5:3b` with a lean, citation-first prompt and Ollama pinned to physical cores is the default; 7B and 1.5B removed at the user's request | DONE; 67 tests; 7 eval reports | `docs/ENGINEERING_LOG.md` 25–27, decision 29 |
 | 16 | Before/after measured on the live server (2026-12-11): 191.9 s for one answer before, median 15.3 s / average 17.5 s over ten golden questions after, UI served from the build and checked in a headless browser | DONE | `docs/ENGINEERING_LOG.md` 28 |
 | 17 | Scoped filter chips, reversible PII masking with a vault (reveal toggle, history re-keyed, quoted numbers keyed in the question), empty document scope refuses instead of searching everything | DONE; 69 tests; demo garden re-ingested | `docs/ENGINEERING_LOG.md` 29, decision 30 |
+| 18 | Answers keep streaming when the user switches chats (per-chat live map, rail pulse); NER under future work; `docs/DIRECTIONS.md` (the directions given, in order); `docs/overview.html` (project, architecture, limitations on one page) | DONE | `docs/ENGINEERING_LOG.md` 30 |
 
 ## Open items for the user
 - `cd frontend && npm install` needs a reachable npm registry; the configured one (`ruby.intellectdesign.com`) does not resolve from here.

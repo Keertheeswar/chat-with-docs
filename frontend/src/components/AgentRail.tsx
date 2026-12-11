@@ -4,6 +4,7 @@ import { when } from '../format'
 interface Props {
   conversations: Conversation[]
   conversationId: string | null
+  liveIds: string[] // chats with an answer still streaming, shown with a pulse so a switch away does not look like a loss
   onSelect: (id: string) => void
   onNew: () => void
   onDelete: (id: string) => void
@@ -21,7 +22,9 @@ export function AgentRail(p: Props) {
           <div key={c.id} className={`chat-item ${c.id === p.conversationId ? 'active' : ''}`} onClick={() => p.onSelect(c.id)}>
             <div className="grow" style={{ minWidth: 0 }}>
               <div className="name ellipsis">{c.title}</div>
-              <div className="sub">{c.message_count} msgs · {(c.folder_ids?.length || c.document_ids?.length) ? 'scoped' : 'whole garden'} · {when(c.updated_at)}</div>
+              <div className="sub">
+                {p.liveIds.includes(c.id) ? <span className="live-dot">● answering…</span> : <>{c.message_count} msgs</>} · {(c.folder_ids?.length || c.document_ids?.length) ? 'scoped' : 'whole garden'} · {when(c.updated_at)}
+              </div>
             </div>
             <button className="icon-btn x" title="Delete chat" onClick={(e) => { e.stopPropagation(); p.onDelete(c.id) }}>✕</button>
           </div>

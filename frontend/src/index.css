@@ -336,3 +336,7 @@ label.field { display: block; margin-bottom: 12px; }
 .strategy .t { font-weight: 600; }
 .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--panel-solid); border: 1px solid var(--border-strong); color: var(--text); padding: 10px 16px; border-radius: 12px; box-shadow: var(--shadow); z-index: 30; max-width: 80vw; }
 .toast.error { border-color: var(--bad); color: var(--bad); }
+
+/* a chat whose answer is still streaming while another chat is open */
+.live-dot { color: var(--accent); animation: live-pulse 1.2s ease-in-out infinite; }
+@keyframes live-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
