@@ -1,0 +1,106 @@
+name: blind2
+description: >
+  20 questions written before the sampling, model and query-splitting changes of engineering log 35 were made, and
+  run once on the result. Seven are on a fleet maintenance policy in samples/blind2 that the system had never
+  been run on; ten ask facts of the corpus and holdout documents that no earlier set asks, including four
+  threshold questions and two that need two documents in sequence; three are unanswerable, one of them a near
+  miss (a fuel limit the policy gives for other vehicle types). Ingest samples/corpus, samples/holdout,
+  samples/blind and samples/blind2 into one collection to run it.
+questions:
+  - id: c01
+    question: How often must a heavy truck be serviced?
+    expected_facts: ["15,000 km", "3 months"]
+    expected_sources: [fleet_maintenance_policy.md]
+    tags: [unseen-document, table]
+  - id: c02
+    question: Who approves a vehicle repair that costs INR 40,000?
+    expected_facts: ["regional fleet head"]
+    expected_sources: [fleet_maintenance_policy.md]
+    tags: [unseen-document, threshold]
+  - id: c03
+    question: Who approves a vehicle repair that costs INR 12,000?
+    expected_facts: ["depot manager"]
+    expected_sources: [fleet_maintenance_policy.md]
+    tags: [unseen-document, threshold]
+  - id: c04
+    question: Within how long must a driver report a breakdown, and how?
+    expected_facts: [["1 hour", "one hour"], "FleetLine"]
+    expected_sources: [fleet_maintenance_policy.md]
+    tags: [unseen-document, factual]
+  - id: c05
+    question: What is the daily fuel card limit for a light van?
+    expected_facts: [["3,000", "3000"]]
+    expected_sources: [fleet_maintenance_policy.md]
+    tags: [unseen-document, factual]
+  - id: c06
+    question: Is tyre replacement covered by the manufacturer warranty?
+    expected_facts: [["not covered"]]
+    expected_sources: [fleet_maintenance_policy.md]
+    tags: [unseen-document, table, negation]
+  - id: c07
+    question: When is a vehicle retired from the fleet?
+    expected_facts: [["8 years", "eight years"], ["4,00,000", "400000"]]
+    expected_sources: [fleet_maintenance_policy.md]
+    tags: [unseen-document, factual]
+  - id: c08
+    question: How many days of sick leave are there, and when is a medical certificate needed?
+    expected_facts: [["10 days", "ten days"], ["more than 2", "more than two", "over 2"]]
+    expected_sources: [employee_handbook.pdf]
+    tags: [factual]
+  - id: c09
+    question: Who approves a business trip that costs INR 18,000?
+    expected_facts: ["reporting manager"]
+    expected_sources: [travel_expense_policy.docx]
+    tags: [threshold]
+  - id: c10
+    question: How many quotes are needed for a purchase of INR 40,000, and who can make it?
+    expected_facts: [["single quote", "one quote", "1 quote", "single"], "department head"]
+    expected_sources: [procurement_policy.txt]
+    tags: [threshold]
+  - id: c11
+    question: How much is the internet allowance, and who is eligible for it?
+    expected_facts: [["1,000", "1000"], "remote"]
+    expected_sources: [employee_handbook.pdf]
+    tags: [table]
+  - id: c12
+    question: What does the SP-SILVER support plan cost and what response time does it give?
+    expected_facts: ["10%", "next business day"]
+    expected_sources: [product_catalogue.md]
+    tags: [table]
+  - id: c13
+    question: What is the resolution target for a P2 ticket?
+    expected_facts: [["1 business day", "one business day"]]
+    expected_sources: [customer_support_sla.md]
+    tags: [table]
+  - id: c14
+    question: Which attendee of the Q3 planning meeting holds the role that approves trips costing more than INR 25,000?
+    expected_facts: ["Farah Khan"]
+    expected_sources: [q3_planning_meeting_notes.md, travel_expense_policy.docx]
+    tags: [multi-hop]
+  - id: c15
+    question: What is the warranty of the product whose pricing options Farah Khan is to present?
+    expected_facts: ["FS-900", ["2 years", "two years"]]
+    expected_sources: [product_catalogue.md, q3_planning_meeting_notes.md]
+    tags: [multi-hop]
+  - id: c16
+    question: On which date will the Bengaluru office be closed?
+    expected_facts: [["26 January 2027", "26january 2027", "26 january"]]
+    expected_sources: [scanned_facilities_memo.pdf]
+    tags: [ocr]
+  - id: c17
+    question: How many previous passwords may not be reused?
+    expected_facts: [["8", "eight"]]
+    expected_sources: [it_security_policy.txt]
+    tags: [factual]
+  - id: c18
+    question: What is the daily fuel card limit for a two-wheeler?
+    answerable: false
+    tags: [unanswerable, near-miss]
+  - id: c19
+    question: How many vehicles are in the Meridian fleet?
+    answerable: false
+    tags: [unanswerable]
+  - id: c20
+    question: How long is leave for adoptive parents?
+    answerable: false
+    tags: [unanswerable]
