@@ -58,6 +58,18 @@ def test_upload_rejections(client, collection, tmp_path: Path):
     assert client.get(f"/api/collections/{collection['id']}/documents").json() == []  # a failed upload leaves no document behind
 
 
+def test_failed_ingest_leaves_no_vectors_behind(client, collection, handbook, ctx, monkeypatch):
+    # A failure after the vectors are stored (here: the final status update) must take the vectors with the rows.
+    def boom(*args, **kwargs):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(ctx.db, "insert_pii_vault", boom)
+    with handbook.open("rb") as f:
+        r = client.post(f"/api/collections/{collection['id']}/documents", files={"file": (handbook.name, f)})
+    assert r.status_code == 422 and "disk full" in r.json()["detail"]
+    assert ctx.store.count(collection["id"]) == 0 and client.get(f"/api/collections/{collection['id']}/documents").json() == []
+
+
 def test_ask_streams_and_persists_conversation(client, collection, handbook, fake_llm):
     upload(client, collection["id"], handbook)
     conv = client.post(f"/api/collections/{collection['id']}/conversations", json={}).json()
@@ -198,9 +210,49 @@ def test_model_errors_are_reported_as_events(client, collection, handbook, fake_
     fake_llm.answer = boom
     events = sse_events(client.post(f"/api/conversations/{conv['id']}/ask", json={"question": "leave?"}).text)
     assert events[-1][0] == "error" and "not found" in events[-1][1]["message"]
-    assert client.post("/api/models/test", json={"base_url": "http://x/v1", "model": "x"}).json()["ok"] is False
+    # the failure is kept as the reply to that question, so a reload shows what happened instead of a bare question
+    saved = events[-1][1]["assistant_message"]
+    assert saved["role"] == "assistant" and saved["trace"] == {"error": "model 'x' was not found"} and "did not answer" in saved["content"]
+    messages = client.get(f"/api/conversations/{conv['id']}").json()["messages"]
+    assert [m["role"] for m in messages] == ["user", "assistant"]
+    # ...but the failed pair is not history the model sees on the next question
     fake_llm.answer = "OK"
-    assert client.post("/api/models/test", json={"base_url": "http://x/v1", "model": "x"}).json()["ok"] is True
+    sse_events(client.post(f"/api/conversations/{conv['id']}/ask", json={"question": "sick leave?"}).text)
+    sent = fake_llm.calls[-1][0]
+    assert not any("did not answer" in m["content"] or m["content"] == "leave?" for m in sent)
+    assert client.post("/api/models/test", json={"base_url": "http://models.example.com/v1", "model": "x"}).json()["ok"] is True
+
+
+def test_client_model_url_cannot_point_at_the_local_network(client, settings):
+    from fastapi import HTTPException
+
+    from docchat.api import check_base_url
+
+    assert check_base_url(settings.llm_base_url, settings) == settings.llm_base_url  # the configured default always passes
+    assert check_base_url("https://api.openai.com/v1", settings) == "https://api.openai.com/v1"
+    for url in ["http://169.254.169.254/latest/meta-data", "http://127.0.0.1:9000/v1", "http://10.0.0.5/v1", "http://[::1]/v1",
+                "http://localhost:8000/v1", "http://ollama-box/v1", "http://vault.internal/v1", "ftp://example.com", "not a url"]:
+        try:
+            check_base_url(url, settings)
+        except HTTPException as exc:
+            assert exc.status_code == 422, url
+        else:
+            raise AssertionError(f"{url} was accepted")
+    allowed = type(settings)(data_dir=settings.data_dir, llm_allowed_hosts=("ollama-box",))
+    assert check_base_url("http://ollama-box:11434/v1", allowed)
+    body = {"base_url": "http://169.254.169.254/v1", "model": "x"}
+    assert client.post("/api/models/test", json=body).status_code == 422
+
+
+def test_failed_turns_are_dropped_from_history():
+    from docchat.api import without_failed_turns
+
+    messages = [
+        {"role": "user", "content": "q1"}, {"role": "assistant", "content": "a1", "trace": {}},
+        {"role": "user", "content": "q2"}, {"role": "assistant", "content": "The model did not answer: x", "trace": {"error": "x"}},
+        {"role": "user", "content": "q3"},
+    ]
+    assert [m["content"] for m in without_failed_turns(messages)] == ["q1", "a1", "q3"]
 
 
 def test_eval_endpoint_streams_results_and_stores_run(client, collection, handbook, fake_llm, ctx):

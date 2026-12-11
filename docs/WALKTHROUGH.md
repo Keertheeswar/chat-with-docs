@@ -145,7 +145,15 @@ seconds instead of fifteen, and still only ever sees placeholders for personal d
 
 The 24-question golden set runs with the current settings and scores deterministically: expected facts present, an
 expected source cited, nothing forbidden leaked, unanswerable questions refused. Every run is stored and listed, so
-two settings can be compared side by side; the committed reports in `eval/results/` are the same data.
+two settings can be compared side by side; the committed reports in `eval/results/` are the same data. The holdout
+set (`eval/holdout.yaml`) is listed too once its two extra documents are in the garden.
+
+## 18b. Deleting anything asks first
+
+![Confirm delete](screenshots/19_confirm_delete.png)
+
+Deleting a garden, a folder, a document or a chat opens this dialog instead of the browser's own; the question
+names what will go. Cancel or a click outside closes it.
 
 ## 19. Light theme
 

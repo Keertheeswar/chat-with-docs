@@ -7,6 +7,7 @@ can show the retrieval stage, the sources and the tokens as they arrive from a C
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import shutil
@@ -15,6 +16,7 @@ import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -157,9 +159,56 @@ def sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
+def failed_turn(ctx: AppContext, assistant_id: str, conversation_id: str, message: str) -> dict:
+    """Record a failed answer as an assistant message so the question is not left without a reply.
+
+    The chat shows the failure in place after a reload instead of a dangling question, and the message's trace marks
+    it so without_failed_turns() keeps the pair out of the history sent to the model.
+    """
+    observability.ANSWERS.labels("error").inc()
+    saved = ctx.db.add_message(assistant_id, conversation_id, "assistant", f"The model did not answer: {message}", trace={"error": message})
+    return {"message": message, "assistant_message": saved}
+
+
+def without_failed_turns(messages: list[dict]) -> list[dict]:
+    """Drop failed assistant replies and the questions that led to them: neither is a turn the model should see."""
+    kept: list[dict] = []
+    for m in messages:
+        if m["role"] == "assistant" and (m.get("trace") or {}).get("error"):
+            if kept and kept[-1]["role"] == "user":
+                kept.pop()
+            continue
+        kept.append(m)
+    return kept
+
+
+def check_base_url(base_url: str, s: Settings) -> str:
+    """A client may point the model at another server, but not at this machine or its network.
+
+    The server makes the HTTP call, so an unchecked URL would let any page that can reach the API probe local
+    services and cloud metadata addresses through it. The configured default always passes; other hosts must be
+    public, or listed in LLM_ALLOWED_HOSTS. A public name that resolves to a private address is not caught here.
+    """
+    if base_url == s.llm_base_url:
+        return base_url
+    parts = urlsplit(base_url)
+    host = (parts.hostname or "").lower()
+    if parts.scheme not in ("http", "https") or not host:
+        raise HTTPException(422, "base_url must be an http(s) URL with a host")
+    if host in s.llm_allowed_hosts:
+        return base_url
+    try:
+        local = not ipaddress.ip_address(host).is_global
+    except ValueError:
+        local = host == "localhost" or "." not in host or host.endswith((".localhost", ".local", ".internal", ".lan", ".home"))
+    if local:
+        raise HTTPException(422, f"base_url host '{host}' is on the server's own network; add it to LLM_ALLOWED_HOSTS to allow it")
+    return base_url
+
+
 def llm_settings(ctx: AppContext, body: LLMIn, api_key: str | None) -> LLMSettings:
     s = ctx.settings
-    base_url = (body.base_url or s.llm_base_url).strip()
+    base_url = check_base_url((body.base_url or s.llm_base_url).strip(), s)
     using_default = base_url == s.llm_base_url
     return LLMSettings(
         base_url=base_url, api_key=(api_key or (s.llm_api_key if using_default else "")), model=(body.model or s.llm_model).strip(),
@@ -311,7 +360,7 @@ def create_app(ctx: AppContext, frontend_dist: Path | None = None) -> FastAPI:
             )
         except Exception as exc:
             observability.INGESTED_DOCUMENTS.labels("failed").inc()
-            ctx.db.delete_document(document_id)  # nothing half-ingested stays behind; the reason goes back to the client
+            ctx.ingestor.delete_document(document_id)  # rows and any vectors already stored go; the reason goes back to the client
             target.unlink(missing_ok=True)
             raise HTTPException(422, f"could not ingest {filename}: {exc}") from exc
         observability.INGESTED_DOCUMENTS.labels("ready").inc()
@@ -564,7 +613,7 @@ def create_app(ctx: AppContext, frontend_dist: Path | None = None) -> FastAPI:
         llm = llm_settings(ctx, body.llm, x_llm_api_key)
         # Earlier answers were saved with the real values shown; the model gets them back as the same keyed placeholders
         # it saw in the passages, so nothing from the vault reaches it through the history either.
-        history = [{"role": m["role"], "content": pii.mask(m["content"], keyed=True).text} for m in ctx.db.list_messages(conversation_id)]
+        history = [{"role": m["role"], "content": pii.mask(m["content"], keyed=True).text} for m in without_failed_turns(ctx.db.list_messages(conversation_id))]
         user_msg = ctx.db.add_message(new_id("msg"), conversation_id, "user", body.question.strip())
         if conv["title"] == "New chat":
             ctx.db.execute("UPDATE conversations SET title = ? WHERE id = ?", (body.question.strip()[:60], conversation_id))
@@ -588,13 +637,11 @@ def create_app(ctx: AppContext, frontend_dist: Path | None = None) -> FastAPI:
                     else:
                         yield sse(event.type, event.data)
             except LLMError as exc:
-                observability.ANSWERS.labels("error").inc()
                 log.warning("model error conversation=%s: %s", conversation_id, exc)
-                yield sse("error", {"message": str(exc)})
+                yield sse("error", failed_turn(ctx, assistant_id, conversation_id, str(exc)))
             except Exception:
-                observability.ANSWERS.labels("error").inc()
                 log.exception("unexpected error while answering conversation=%s", conversation_id)
-                yield sse("error", {"message": "unexpected error; see server logs with this request id"})
+                yield sse("error", failed_turn(ctx, assistant_id, conversation_id, "unexpected error; see server logs with this request id"))
 
         return StreamingResponse(observability.with_request_id(assistant_id, stream()), media_type="text/event-stream",
                                  headers={"cache-control": "no-cache", "x-accel-buffering": "no", "x-request-id": assistant_id})
@@ -637,6 +684,9 @@ def create_app(ctx: AppContext, frontend_dist: Path | None = None) -> FastAPI:
                 yield sse("done", {"run": saved})
             except LLMError as exc:
                 yield sse("error", {"message": str(exc)})
+            except Exception:
+                log.exception("unexpected error in eval run=%s", run_id)
+                yield sse("error", {"message": "unexpected error; see server logs with this request id"})
 
         return StreamingResponse(observability.with_request_id(run_id, stream()), media_type="text/event-stream",
                                  headers={"cache-control": "no-cache", "x-accel-buffering": "no", "x-request-id": run_id})

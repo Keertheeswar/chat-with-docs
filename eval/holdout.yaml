@@ -1,0 +1,95 @@
+name: holdout
+description: >
+  18 questions written after the prompt, retrieval settings and chunking were frozen, and never used while tuning them.
+  Eleven ask new questions of the sample corpus in samples/corpus; five ask about two documents in samples/holdout that
+  the system had never been run on (a procurement policy and a support SLA); two are unanswerable. Ingest both folders
+  into one collection to run it. The 24-question company_handbook set is the development set this one checks.
+questions:
+  - id: h01
+    question: How many days a week can an employee work remotely, and whose approval is needed?
+    expected_facts: ["2 days", "reporting manager"]
+    expected_sources: [employee_handbook.pdf]
+    tags: [factual]
+  - id: h02
+    question: What are the core hours when every employee must be reachable?
+    expected_facts: ["11:00", "16:00"]
+    expected_sources: [employee_handbook.pdf]
+    tags: [factual]
+  - id: h03
+    question: How long are maternity leave and paternity leave?
+    expected_facts: ["26 weeks", "10 working days"]
+    expected_sources: [employee_handbook.pdf]
+    tags: [factual]
+  - id: h04
+    question: Gifts above what value must be declared, and within how many days?
+    expected_facts: ["2,000", "5 working days"]
+    expected_sources: [employee_handbook.pdf]
+    tags: [factual, numeric]
+  - id: h05
+    question: How far in advance must domestic travel be booked, and through which portal?
+    expected_facts: ["7 days", "TravelDesk"]
+    expected_sources: [travel_expense_policy.docx]
+    tags: [factual]
+  - id: h06
+    question: What is the meal allowance per day on international trips?
+    expected_facts: [["USD 60", "60 USD", "$60", "USD60"]]
+    expected_sources: [travel_expense_policy.docx]
+    tags: [table]
+  - id: h07
+    question: Who is issued hardware tokens for multi-factor authentication?
+    expected_facts: [["finance staff", "finance"]]
+    expected_sources: [it_security_policy.txt]
+    tags: [factual]
+  - id: h08
+    question: By when must a new joiner complete phishing awareness training?
+    expected_facts: ["30 days"]
+    expected_sources: [it_security_policy.txt]
+    tags: [factual, numeric]
+  - id: h09
+    question: Why was the Chennai warehouse automation pilot deferred, and to when?
+    expected_facts: ["vendor", "Q2 2027"]
+    expected_sources: [q3_planning_meeting_notes.md]
+    tags: [factual]
+  - id: h10
+    question: How much does a warranty extension cost per unit per year, and for how many extra years can it be bought?
+    expected_facts: ["1,200", "3"]
+    expected_sources: [product_catalogue.md]
+    tags: [factual, numeric]
+  - id: h11
+    question: What is the accident cover amount, and who approves a trip that costs more than INR 25,000?
+    expected_facts: ["20,00,000", "Finance Head"]
+    expected_sources: [employee_handbook.pdf, travel_expense_policy.docx]
+    tags: [cross-document]
+  - id: h12
+    question: How many quotes are needed for a purchase of INR 3,00,000, and who approves it?
+    expected_facts: [["two", "2 "], "Finance Head"]
+    expected_sources: [procurement_policy.txt]
+    tags: [unseen-document, synthesis]
+  - id: h13
+    question: What are the standard vendor payment terms, and who approves a single-source exception?
+    expected_facts: ["45 days", "COO"]
+    expected_sources: [procurement_policy.txt]
+    tags: [unseen-document, factual]
+  - id: h14
+    question: What documents does Finance need before a new vendor is onboarded?
+    expected_facts: ["GST", "PAN", "cancelled cheque"]
+    expected_sources: [procurement_policy.txt]
+    tags: [unseen-document, factual]
+  - id: h15
+    question: What are the first response and resolution targets for a P1 ticket?
+    expected_facts: ["30 minutes", "4 hours"]
+    expected_sources: [customer_support_sla.md]
+    tags: [unseen-document, table]
+  - id: h16
+    question: What service credit is given when a P1 resolution target is missed, and what is the cap?
+    expected_facts: ["5%", "20%"]
+    expected_sources: [customer_support_sla.md]
+    tags: [unseen-document, numeric]
+  - id: h17
+    question: What is the office dress code?
+    answerable: false
+    tags: [unanswerable]
+  - id: h18
+    question: Which airline does Meridian have a corporate discount with?
+    answerable: false
+    tags: [unanswerable]

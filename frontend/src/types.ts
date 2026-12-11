@@ -107,6 +107,7 @@ export interface Trace {
   refused_by?: string | null
   citations_removed?: number
   pii_masked_in_answer?: Record<string, number>
+  error?: string  // the model did not answer; the content says so and the pair is left out of later history
 }
 
 export interface Message {
@@ -215,7 +216,7 @@ export type AskEvent =
   | { event: 'sources'; data: { sources: Source[] } }
   | { event: 'token'; data: { text: string } }
   | { event: 'done'; data: { answer: string; sources: Source[]; trace: Trace; refused: boolean; message: Message } }
-  | { event: 'error'; data: { message: string } }
+  | { event: 'error'; data: { message: string; assistant_message?: Message } }
 
 /** The events of one evaluation run. */
 export type EvalEvent =

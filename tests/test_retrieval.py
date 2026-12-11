@@ -95,3 +95,31 @@ def test_hybrid_reaches_a_document_named_in_the_question(ctx, handbook, tmp_path
     # vector and keyword modes stay pure: no title list is mixed in
     hits = ctx.retriever.search("col_1", "what is the person's name in the resume?", RetrievalSettings(mode="vector", top_k=3))
     assert not any(h.title_match for h in hits)
+
+
+def test_distinctive_title_words_drop_shared_and_filler_words():
+    from docchat.retrieval import distinctive_title_words
+
+    words = distinctive_title_words({
+        "a": "Travel and Expense Policy travel_expense_policy",
+        "b": "IT Security Policy (IT-SEC-07) it_security_policy",
+        "c": "Jane Doe Resume Jane_Doe_Resume",
+        "d": "Q3 planning meeting notes",
+    })
+    assert "policy" not in words["a"] and "policy" not in words["b"]  # shared by two titles: names neither
+    assert {"travel", "expense"} <= words["a"] and "security" in words["b"] and "resume" in words["c"]
+    assert "notes" not in words["d"] and "planning" in words["d"]  # filler dropped, three-letter words dropped
+
+
+def test_title_match_ranks_named_document_chunks_by_question_terms():
+    from docchat.retrieval import KeywordIndex
+
+    chunks = [
+        {"id": "c1", "document_id": "doc", "embed_text": "Travel policy. Hotels are booked through the travel desk."},
+        {"id": "c2", "document_id": "doc", "embed_text": "Travel policy. Meal allowance is 1,500 per day on domestic trips."},
+        {"id": "c3", "document_id": "other", "embed_text": "Leave policy. Twenty days of paid leave a year."},
+    ]
+    index = KeywordIndex.build(chunks, {"doc": "Travel policy", "other": "Leave policy"})
+    assert index.title_matches("what is the meal allowance in the travel policy?") == ["c2", "c1"]  # c2 shares more question words
+    assert index.title_matches("what does the policy say?") == []  # "policy" is in both titles, so it names nothing
+    assert index.title_matches("meal allowance in the travel policy", allowed={"c1"}) == ["c1"]

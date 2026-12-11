@@ -29,6 +29,7 @@ jobs:
           node-version: "20"
       - run: npm ci --no-audit --no-fund
       - run: npm run lint
+      - run: npm test
       - run: npm run build
   docker:
     runs-on: ubuntu-latest

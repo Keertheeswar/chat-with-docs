@@ -15,7 +15,7 @@ Built for the Newpage Solutions AI FDE assignment, Option 1.
 - **Guardrails in code**: prompt-injection detection in questions and documents, a relevance gate that refuses before calling the model, citation validation after it, PII masking before indexing and again on the answer.
 - **A golden-set evaluation** over a sample corpus whose answers are known, runnable from the UI with the current settings, so chunking strategies, retrieval modes and models can be compared on numbers.
 - **Observability**: every answer carries a trace (timings per stage, candidates, best similarity, prompt size, why each passage was retrieved); the message id is the request id in the JSON logs; Prometheus metrics at `/metrics`.
-- Chat history with conversation and message ids, feedback on every answer, 54 unit tests that run without a model, one container, CI.
+- Chat history with conversation and message ids, feedback on every answer, 76 backend tests that run without a model, one container, CI.
 
 ## Quick setup
 
@@ -56,7 +56,8 @@ python scripts/make_sample_docs.py                         # 8 files in samples/
 docchat ingest samples/corpus/* -c handbook                # or upload them in the UI
 docchat ask "What is the hotel limit per night for a trip to Chennai?" -c handbook
 docchat eval -c handbook                                   # 24 questions → eval/results/REPORT.md
-pytest -q && ruff check .                                  # 54 tests, < 3 s, no model needed
+pytest -q && ruff check .                                  # 76 tests, < 3 s, no model needed
+cd frontend && npm test                                    # 3 vitest tests for the SSE client
 ```
 
 ### Docker
@@ -127,11 +128,11 @@ Layout:
 chat-with-docs/
 ├── src/docchat/        config · ids · db · extract · chunking · pii · metadata · guards · embeddings · store
 │                       retrieval · ingest · answer · evaluation · observability · llm · api · cli
-├── frontend/src/       App.tsx · api.ts (typed SSE client) · hooks/ (useLiveAnswers, useToast) · components/
+├── frontend/src/       App.tsx · api.ts (typed SSE client) · hooks/ (useGarden, useLiveAnswers, useConfirm, useToast) · components/
 │                       (TopBar, Home, KnowledgeHub, AgentRail, AgentSetup, ChatPanel, SourcesPanel, DocViewer, …)
-├── tests/              71 tests: fakes for the model, embedder and vector store; API tests over the SSE stream
-├── eval/               company_handbook.yaml (24 golden questions) · results/ (committed runs)
-├── samples/corpus/     8 generated documents (scripts/make_sample_docs.py)
+├── tests/              76 tests: fakes for the model, embedder and vector store; API tests over the SSE stream
+├── eval/               company_handbook.yaml (24 questions, development set) · holdout.yaml (18, run once) · results/
+├── samples/            corpus/ 8 generated documents (scripts/make_sample_docs.py) · holdout/ 2 documents for the holdout set
 ├── docs/               DECISIONS.md · ENGINEERING_LOG.md · HOW_IT_WAS_BUILT.md · WALKTHROUGH.md · overview.html · screenshots/
 ├── Dockerfile · docker-compose.yml · .github/workflows/ci.yml
 ```
@@ -199,7 +200,7 @@ sending it a single email address, and the owner still reads the real one (decis
 synthesis, cross-document, unanswerable, PII, OCR and injection questions. Scoring is deterministic: all
 expected facts present (with accepted alternatives), an expected source cited, no forbidden string, refusal
 for unanswerable questions. Runs are stored with their settings so strategies, modes and models are compared
-on the same questions. 54 unit tests with a fake model, fake embedder and in-memory store, including the API
+on the same questions. 76 unit tests with a fake model, fake embedder and in-memory store, including the API
 over the SSE stream. Lint, tests and a dependency audit in CI.
 
 **Observability.** Every answer carries a trace: retrieval and generation milliseconds, candidates, best
@@ -224,12 +225,16 @@ All runs: a 10-core laptop CPU (i5-1235U) without a GPU, `nomic-embed-text`, the
 | 5 | `qwen2.5:3b` · lean prompt, citation rule and example first | **91.7%** (22/24) | 94.1% | 90.9% | 100% | 0 | 20.3 |
 | 6 | run 5 with top-k 3 and a 2,400-char context | 87.5% (21/24) | 91.2% | 90.9% | 100% | 1 | 14.9 |
 | 7 | **run 5 settings, Ollama pinned to the 10 physical cores (the shipped defaults)** | **91.7%** (22/24) | 94.1% | 90.9% | 100% | 0 | **16.1** |
+| 8 | run 7 settings, re-run after the title-match change (decision 31) | 87.5% (21/24) | 91.2% | 90.9% | 100% | 1 | 17.8 |
 
 Runs 1–2 were made on the power-saver profile (see limitations), runs 3–7 on the performance profile. Runs 3–6 are
 the model comparison (engineering log 25–27): the 1.5B model gets the facts and never cites, so it fails the product's
 contract; the 3B model matches the 7B's score once the citation rule leads the prompt, and it also answers q14, which
 the 7B refused twice. Top-k 3 (run 6) is faster but loses the discount question (needs both tiers in context) and the
 OCR memo (ranked fourth), so top-k 5 stays.
+Run 8 is the same code path with the tightened title match: the retrieved passages and scores are identical to run 7
+for every question, and the one extra miss (q14, the 120-unit discount answered 10% instead of 5%) is the 3B model
+flipping on the same context, as it did between runs 4, 5 and 6. The flip is reported, not re-rolled.
 
 By tag (run 5): factual 100% (8), table 100% (7), numeric 100% (5), synthesis 80% (5), cross-document 0% (1),
 unanswerable 100% (2), pii 100%, ocr 100%, injection 100%.
@@ -248,8 +253,27 @@ answered with the placeholder and did not leak the domain (the evaluation runs w
 the model wrote), the injection question returned the vendor's rates and
 none of the injected offer, and both unanswerable questions were refused with the exact sentence.
 
+**Holdout set, run once** (`eval/holdout.yaml`, 18 questions, same settings and code as run 8). The 24 questions above were
+used while choosing the prompt, the model, the context budget and top-k, so their score is partly a fit to them. The
+holdout was written after that tuning stopped: eleven new questions on the corpus, five on two documents in
+`samples/holdout/` the system had never been run on (a procurement policy and a support SLA), two unanswerable.
+
+| Set | Accuracy | Fact recall | Citation hit | Refusal accuracy | Leaks | Avg s/question |
+|---|---|---|---|---|---|---|
+| development (24 q, runs 7 and 8) | 91.7% (22/24) and 87.5% (21/24) | 94.1% / 91.2% | 90.9% | 100% | 0 / 1 | 16.1 / 17.8 |
+| **holdout (18 q)** | **77.8%** (14/18) | 96.7% | 81.2% | 100% | 0 | 22.4 |
+
+The gap is the honest number. The four holdout misses: two answers correct and complete but uncited (the 3B model's
+weak spot, as in the development set); one wrong range reading (INR 3,00,000 sits in the two-quote band, the model
+said three); and one answer right but cited to the wrong document, because the question's "hardware tokens" matched
+the catalogue's title ("Meridian Hardware Product Catalogue") and four catalogue chunks crowded the context. That
+last one is the title-match list working against the question; it stays because the resume case it was built for is
+a real one, and the holdout is how its cost is known. On the two unseen documents 3 of 5 were right, and all five
+had the right passage retrieved.
+
 **Retrieval-only comparison** (`docchat eval --retrieval-only`, seconds per configuration): does an expected source
-document reach the top 5, on the 21 questions that name one. Full table in `eval/results/retrieval_matrix.md`.
+document reach the top 5, on the 21 questions that name one. Full table in `eval/results/retrieval_matrix.md`;
+re-run after the title-match change with the same result in every cell.
 
 | Strategy | hybrid hit@1 / hit@5 | vector hit@1 / hit@5 | keyword hit@1 / hit@5 |
 |---|---|---|---|
@@ -259,62 +283,80 @@ document reach the top 5, on the 21 questions that name one. Full table in `eval
 | section | 90.5% / 100% | 95.2% / 100% | 95.2% / 95.2% |
 
 Keyword-only misses the same question under every strategy: "password length and rotation requirements" shares no term
-with "at least 12 characters … changed every 90 days". Vector search finds it; hybrid keeps both signals. On a corpus
-this small the strategies are indistinguishable at document level; their differences show up in which chunk lands in
+with "at least 12 characters … changed every 90 days". Vector search finds it; hybrid keeps both signals. At document
+level on a corpus this small the strategies come out the same; their differences show up in which chunk lands in
 the context and in page or section citations, which is what the full run measures.
 
-**Latency.** 60–100 s per answer on this CPU, dominated by generation; retrieval is 0.2–1 s. The first call after the
-embedding model has been used reloads the 4.7 GB chat model (Ollama keeps one in memory on a 16 GB machine). A hosted
-model or a GPU brings an answer to 1–3 s with no code change.
+**Latency.** A median of 15 s per answer on this CPU with the shipped settings (engineering log 28), dominated by
+generation; retrieval is 0.1–0.6 s. The first call after the embedding model has been used reloads the chat model
+(Ollama keeps one in memory on a 16 GB machine). A hosted model or a GPU brings an answer to 1–3 s with no code change.
 
 ## Engineering standards followed, and some skipped
 
 Followed: typed Python with pydantic at the boundary; small modules with one responsibility and a docstring
 that says why; a protocol for every external dependency (model, embedder, vector store) with fakes in tests;
 parameterised SQL; no secrets in the repository, keys never logged or persisted; input validation on every
-route; per-request ids; ruff; conventional, readable commits; a decision log and an engineering log with
-commit hashes; a container that runs as a non-root user with a health check; CI on every push.
+route; per-request ids; ruff; a decision log and an engineering log with commit hashes; a container that runs as a non-root user with a health check; CI on every push.
 
-Skipped, knowingly: no authentication (an operator tool meant to sit behind SSO); no rate limiting; no
-frontend unit tests (the UI is typechecked and built in CI; the logic lives in the backend where it is
+Skipped, knowingly: no authentication (an operator tool meant to sit behind SSO); no rate limiting; frontend
+tests only for the SSE client (the UI is typechecked and built in CI; the logic lives in the backend where it is
 tested); no database migrations beyond `CREATE TABLE IF NOT EXISTS`; no end-to-end browser test; the upload
 file is held in memory by the browser; the BM25 index is rebuilt per collection on change rather than
 updated incrementally.
 
 ## How I used AI tools
 
-This project was built with an AI tool, Claude Code. The approach and the strategy were mine: what to build, in
-what order, what to measure and what good looks like. I guided it through the whole journey step by step,
-reviewed what it produced, sent back what was not right and took every trade-off decision. The pattern that
-works for me is: *I* decide, *it* types, and the tests decide who was right.
+This project was built with an AI tool, Claude Code, in a series of sessions where I gave the direction and it
+wrote the code. The approach and the strategy were mine: what to build, in what order, what to measure and what
+good looks like. I reviewed what it produced, sent back what was not right and took every trade-off decision.
+The pattern that works for me is: *I* decide, *it* types, and the tests decide who was right.
+
+Who wrote what, plainly:
+
+- **Code, tests, sample corpus, CSS:** the assistant, from my descriptions and my list of cases. I read every
+  module and every test before it was committed.
+- **Golden questions:** I chose what to test and checked every expected answer against the documents; the
+  assistant wrote the YAML. The holdout set was written the same way, after the tuning was over.
+- **Decisions and measurements:** mine. The model comparison, the move from the 7B to the 3B, the data model, where
+  PII masking happens, the refusal contract and the later requirement that masked values come back for the reader.
+- **This README, the decision log, the engineering log and `docs/HOW_IT_WAS_BUILT.md`:** drafted by the assistant
+  from my decisions and my notes, including the opinion sections, then corrected and approved by me. The
+  opinions are mine; most of the sentences are not. I had earlier left two paragraphs marked for my own words and
+  shipped them with the markers in; a reviewer caught it, and I corrected the text rather than pretend otherwise.
+- **Commit messages:** written by the assistant under my instruction. I had asked for messages that read like a
+  person's note, which was a mistake: it made them look like independent evidence of how I worked, which they
+  are not. After the second review I rewrote every message to say so, kept the code and dates unchanged, and
+  every commit carries a `Co-Authored-By` line for the assistant. The messages record what changed; this section
+  and the two logs record how I worked.
 
 What I did myself: read the brief and turned it into a requirements table; picked the use case; ran the model
 comparison before writing code and chose `qwen2.5:7b` on the numbers, then re-ran it on the full golden set and
 moved to `qwen2.5:3b` when the numbers said so; designed the data model (SQLite as source of truth, Chroma for
 vectors, BM25 in memory); decided where PII masking happens and what the refusal contract is, and later that the
-values must come back for the reader; wrote the golden questions so that I know every answer; reviewed every
-module and every test before committing; wrote this README's reasoning.
+values must come back for the reader; reviewed every module and every test before committing.
 
-An external review of the repository found eight things I had not seen, from a path check in the SPA fallback to
-headings indexed as chunks of their own. Every one is fixed in the commit the engineering log names (entry 31);
-I mention it because a review that finds nothing is not worth much, and one that finds eight things and gets eight
-fixes is how I want to work.
+Two outside reviews of the repository found things I had not seen. The first found eight, from a path check in
+the SPA fallback to headings indexed as chunks of their own, all fixed in the commit engineering log 31 names. The
+second found eight more: the title match was too loose, the SSE and Markdown parsers were hand-written and wrong
+at the edges, the main React component did too much, a failed answer left a question without a reply and a failed
+upload could leave vectors behind, a browser could point the server at its own network, the evaluation had only
+been run on the set it was tuned with, and the docs carried stale numbers and this very section was not clear
+about who wrote what. All fixed in the commit log entry 32 names. I mention both because a review that finds
+nothing is not worth much, and one that finds eight things and gets eight fixes is how I want to work.
 
-What the assistant did: produced the first draft of each module from my description, wrote tests from my
-list of cases, found three real defects while running the tests (the phone regex, the context variable in
-the streaming generator, BM25 Okapi returning nothing on small collections), generated the sample corpus and
-the CSS, and kept the engineering log up to date.
+What the assistant did well: produced the first draft of each module from my description; wrote tests from my
+list of cases; found three real defects while running the tests (the phone regex, the context variable in the
+streaming generator, BM25 Okapi returning nothing on small collections); kept the engineering log up to date.
 
 My rules for it. Do: give it the measured facts and the decision, not an open question; ask for small modules
-with fakes so the tests run without a model; make it explain why before accepting a library; run the tests
-and the linter after every change; keep the commit history readable so the approach is visible. Don't: accept
-a dependency it reached for by habit (LangChain, a Markdown renderer, an NER model) without a reason; let it
-write the opinion sections of a README; trust an answer about a model's availability or a library's API
-without checking (Nemotron 3 Ultra turned out to be cloud-only; the OpenAI SDK's HTTP client turned out to be
-`httpx2`); let it paper over a failing test by changing the assertion.
+with fakes so the tests run without a model; make it explain why before accepting a library; run the tests and
+the linter after every change. Don't: accept a dependency it reached for by habit (LangChain, an NER model)
+without a reason, though I now accept that two well-tested parsers beat two hand-written ones; trust an answer
+about a model's availability or a library's API without checking (Nemotron 3 Ultra turned out to be cloud-only;
+the OpenAI SDK's HTTP client turned out to be `httpx2`); let it paper over a failing test by changing the assertion.
 
-Repeatability: everything that matters is a file in the repository (prompt, golden set, decision log,
-settings), the tests pin the behaviour, and the assistant's work is visible commit by commit.
+Repeatability: everything that matters is a file in the repository (prompt, golden sets, decision log, settings),
+the tests pin the behaviour, and the two logs point at the commits that carry each change.
 
 The system view, why it is shaped this way and the difficulties met on the way are in
 [docs/HOW_IT_WAS_BUILT.md](docs/HOW_IT_WAS_BUILT.md).
@@ -345,11 +387,11 @@ state, storage behind two small interfaces, and a model behind an OpenAI-compati
 | Cost | – | hosted model calls dominate; cache embeddings of repeated queries, cap tokens, batch ingestion |
 
 Scaling: retrieval is stateless and horizontal; the only shared mutable state is the database and the vector
-index, both managed services above. Latency: hosted models answer in 1–3 s where the CPU laptop takes 60 s.
+index, both managed services above. Latency: hosted models answer in 1–3 s where the CPU laptop takes 15 s.
 
 ## Key technical decisions
 
-See [docs/DECISIONS.md](docs/DECISIONS.md) (21 entries). The ones a reviewer should look at first: hybrid
+See [docs/DECISIONS.md](docs/DECISIONS.md) (34 entries). The ones a reviewer should look at first: hybrid
 retrieval with RRF (6, 7), chunking at upload with whole tables (8), contextual headers (9), the relevance
 gate (11), PII in code rather than a model (13), deterministic evaluation (18), no framework (19).
 
@@ -361,6 +403,11 @@ gate (11), PII in code rather than a model (13), deterministic evaluation (18), 
   footnotes can land in the wrong order.
 - OCR is line-based: no layout analysis, so a scanned table becomes text; word spacing is occasionally lost.
 - PII masking is pattern-based: names and addresses are not masked; an NER pass would be the production answer.
+- The title-match list in hybrid retrieval can pull in a document whose title shares a distinctive word with the
+  question but has nothing to do with it ("hardware tokens" against the hardware catalogue, holdout h07); the
+  question's own passages still rank, but the context gets crowded.
+- A browser may point the server at another model endpoint; private, loopback and link-local addresses are refused
+  unless listed in `LLM_ALLOWED_HOSTS`, but a public name that resolves to a private address is not caught.
   The vault is a table in the same SQLite file as everything else; in production it would sit in a separate store
   with its own access control, and the reveal toggle would be a permission rather than a user setting.
 - Questions that need arithmetic across passages (e.g. list price plus a percentage plan) depend on the model;
@@ -403,8 +450,10 @@ the product to grow around them.
     rebuild per change, and a cache of query embeddings for repeated questions.
 11. Tracing per stage with OpenTelemetry so the timings shown in the UI are also visible across many users, with
     alerts on refusal rate and p95 generation time.
-12. Browser tests for the upload and chat flows, a small vitest suite for the SSE parser and the answer renderer,
-    and a short screen recording of the app.
+12. Browser tests for the upload and chat flows, tests for the answer renderer and the hooks next to the three
+    that exist for the SSE client, and a short screen recording of the app.
+13. Resolve a client-chosen model host at connect time, so a public name pointing at a private address is refused
+    the same way a private address is.
 
 ## Screenshots
 

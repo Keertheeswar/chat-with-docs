@@ -117,8 +117,8 @@ export function ChatPanel(p: Props) {
             {m.role === 'assistant' ? <Orb size="small" thinking={!!m.streaming} /> : <div className="avatar">You</div>}
             <div className="col">
               <div className={`bubble ${m.role === 'assistant' && p.selectedMessageId === m.id ? 'selected' : ''} ${m.role === 'assistant' && !m.streaming && m.content ? 'tada' : ''}`}>
-                {m.role === 'user' ? m.content : m.error ? (
-                  <div style={{ color: 'var(--bad)' }}>⚠ {m.error}</div>
+                {m.role === 'user' ? m.content : (m.error || m.trace?.error) ? (
+                  <div style={{ color: 'var(--bad)' }}>⚠ {m.error ?? m.content}</div>
                 ) : (
                   <>
                     {m.streaming && <Pipeline stages={m.stages ?? []} generating={!!m.content} />}

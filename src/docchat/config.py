@@ -37,6 +37,9 @@ class Settings:
     history_turns: int = 2  # previous question/answer pairs sent to the model
     log_json: bool = True
     cors_origins: tuple[str, ...] = field(default_factory=lambda: ("http://localhost:5173",))
+    # Hosts a client may point the model at besides the configured one. The API refuses private, loopback and
+    # link-local addresses otherwise, so a browser cannot use the server to reach things on its network.
+    llm_allowed_hosts: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.timeout_seconds <= 0:
@@ -76,4 +79,5 @@ class Settings:
             history_turns=int(os.getenv("HISTORY_TURNS", cls.history_turns)),
             log_json=_env_bool("LOG_JSON", cls.log_json),
             cors_origins=tuple(o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",") if o.strip()),
+            llm_allowed_hosts=tuple(h.strip().lower() for h in os.getenv("LLM_ALLOWED_HOSTS", "").split(",") if h.strip()),
         )

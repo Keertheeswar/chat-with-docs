@@ -3,9 +3,11 @@
 This project was built with an AI tool, Claude Code, and I want to be clear about what that means. The approach
 and the strategy were mine: what to build, in what order, what to measure, what good looks like and what to
 leave out. I guided Claude through the whole journey, step by step, reviewing what it produced, sending it back
-when it was not right, and deciding every trade-off along the way. It wrote the code faster than I could; the
-shape of the system, the choices below and the corrections when things went wrong came from that guidance. The
-tests and the golden set settled every disagreement.
+when it was not right, and deciding every trade-off along the way. It wrote the code, the tests, the commit
+messages and the first draft of every document, this one included; the shape of the system, the choices below
+and the corrections when things went wrong came from that guidance, and I corrected and approved the text. The
+tests and the golden sets settled every disagreement. The README's "How I used AI tools" section says who wrote
+what, item by item.
 
 This page is the short version: the system as it is, why it is shaped that way, and what went wrong on the way.
 The detail is in `docs/DECISIONS.md` and `docs/ENGINEERING_LOG.md`, each entry with its commit.
@@ -21,7 +23,8 @@ already do.
 ## How we worked
 
 - Start from the knowledge we already have: a local Qwen model, deterministic tests with fakes, a golden set.
-- Every change small, tested without a model or network, committed as it happens with a plain-words message.
+- Every change small, tested without a model or network, committed as it happens. The commit messages are the
+  assistant's, written under my instruction, and say so; they record what changed, these notes record how I worked.
 - Everything implemented has a written reason next to it, because the questions will be about the code.
 - Nothing is reported as done until it is seen running in the UI.
 - Numbers before opinions: measure, then decide, then write it down.
@@ -34,7 +37,7 @@ Five layers, one data directory, two models.
 |---|---|---|
 | **Browser** (React, TypeScript) | Home with two cards; Knowledge Hub; RAG Agents: chat rail, knowledge step, chat, sources drawer, citation viewer; settings; evaluation | It only talks SSE and JSON; everything it shows comes from the trace the server already keeps |
 | **API** (FastAPI) | Collections, folders, documents and upload, chunks and metadata, scoped facets, conversations and ask, models, evaluation, health and metrics | Thin: validates, resolves the chat's scope, streams events; no retrieval or prompt logic |
-| **Library** (pure Python) | extract, pii, chunking, metadata, embeddings, store, retrieval, guards, answer, ingest, evaluation, llm | Each step is a function with an interface a fake can stand in for; 69 tests run in a second |
+| **Library** (pure Python) | extract, pii, chunking, metadata, embeddings, store, retrieval, guards, answer, ingest, evaluation, llm | Each step is a function with an interface a fake can stand in for; 76 tests run in a second |
 | **Storage** | SQLite (documents, chunks, conversations, messages, PII vault, eval runs); ChromaDB (vectors); the original files | SQLite is the source of truth and one file to back up; vectors and BM25 are rebuildable from it |
 | **Models** | Ollama for chat and embeddings; any OpenAI-compatible endpoint with a key | Local by default so it runs without an account; the key is a header, never stored |
 
@@ -66,18 +69,23 @@ with numbered passages → stream → remove citations that point outside the pa
 
 - 22 of 24 golden questions correct, 94.1% of expected facts present, 90.9% of answers citing the expected
   source, every unanswerable question refused with the exact sentence, zero PII leaks, injection text ignored.
+- On a holdout set written after tuning, with two documents the system had never seen: 14 of 18, 96.7% of
+  facts present, 81.2% cited, zero leaks. The gap to the development set is reported, not hidden.
 - The expected document reaches the top 5 for every question that names one, with hybrid retrieval.
 - Answers in about 15 s on a laptop CPU with a 3B model, down from 191 s; every stage timed and shown.
 - Personal data never reaches the model, the index or the logs, and the owner still reads the real values.
-- 69 tests that run in a second without a model; a deterministic evaluation that can be re-run by anyone.
+- 76 backend tests that run in a second without a model, 3 for the browser's stream client; a deterministic
+  evaluation that can be re-run by anyone.
 
 ## Known limitations
 
 - **Speed on a CPU.** A 3B model reading 450 tokens of passages and writing the answer is 12–16 s. The
   10-second target needs a GPU or a hosted model.
 - **Single-shot retrieval.** A question that needs a value from one document to find a second one is missed.
-- **Small-model habits.** The 3B model sometimes answers correctly without a citation, and arithmetic across
-  passages is unreliable.
+- **Small-model habits.** The 3B model sometimes answers correctly without a citation, and arithmetic and range
+  reading across passages are unreliable.
+- **Title match can mislead.** A question whose words happen to appear in another document's title ("hardware
+  tokens" against a hardware catalogue) pulls that document in; the holdout set shows one such case.
 - **Pattern-based PII.** Emails, phones, PAN, Aadhaar, cards and IPs are masked; names and addresses are not.
 - **Extraction heuristics.** PDF headings are guessed from short lines; OCR is line-based.
 - **Single machine.** SQLite, in-memory BM25, no authentication, synchronous ingestion: right for a prototype
@@ -106,7 +114,7 @@ What the project looked like at the start and what it became, in the order it ha
   because a small model follows the first instruction best; context budget 6,000 → 3,200 characters, history 4
   turns → 2, answers capped at 400 tokens.
 - **Retrieval:** vector only → hybrid BM25+ and cosine with rank fusion → a title-match list added so a question
-  about "the resume" finds the resume.
+  about "the resume" finds the resume → the match tightened to distinctive title words, ranked by BM25.
 - **Metadata:** per document → folders with cascading metadata → chunk-level tags, all usable as filters.
 - **Knowledge for a chat:** every chat read the whole collection → a chat picks folders and files first, and the
   filter chips follow that choice.
@@ -117,7 +125,10 @@ What the project looked like at the start and what it became, in the order it ha
 - **Ollama client:** the OpenAI-compatible endpoint → the native `/api/chat`, because the compatibility layer
   ignores the options that matter on a CPU (context size, keep-alive, thread count).
 - **Evaluation:** one full run → seven runs kept side by side in the README, including the ones that did worse,
-  plus a retrieval-only matrix because a full run on this CPU takes half an hour.
+  plus a retrieval-only matrix because a full run on this CPU takes half an hour → a holdout set written after
+  tuning, with two documents the system had never seen, run once and reported next to the development set.
+- **Browser:** hand-written SSE and Markdown parsers → `eventsource-parser` and `react-markdown`; one large App
+  component → the garden's data in a hook of its own, deletes confirmed in-app instead of by the browser's dialog.
 
 ## Difficulties, and how they were fixed
 
@@ -146,8 +157,16 @@ What the project looked like at the start and what it became, in the order it ha
 - **An outside review found eight things I had not.** A path check missing in the SPA fallback, headings indexed as
   chunks of their own, an upload that blocked the event loop, a missing lockfile that made the Docker and CI paths
   untrue, a scratch file committed, config drift, loose typing in the frontend, and the README's own-words sections
-  shipped with their markers. All eight fixed in one commit, `dd080e2` (engineering log 31). The lesson I keep: the things a
-  reviewer finds are the things the author stopped seeing.
+  shipped with their markers. All eight fixed in one commit, `dd080e2` (engineering log 31).
+- **A second review found eight more, and one of them was about me.** The title match counted any three-letter word
+  shared with a title, so "policy" matched three documents; the browser's SSE reader and Markdown renderer were
+  hand-written and wrong at the edges; the main React component held twenty pieces of state; a failed answer left the
+  question with no reply and a failed upload could leave vectors behind; a browser could point the server at its own
+  network; the only evaluation was on the set the prompt had been tuned with; the docs had stale counts; and the
+  README was not plain about who wrote its opinion sections or the commit messages. The first seven are code and
+  measurement, fixed in the commit engineering log 32 names, with a holdout set run once. The last one I fixed by
+  saying it: the assistant drafted the text and the commit messages under my direction, and every commit message
+  now says so. The lesson I keep: the things a reviewer finds are the things the author stopped seeing.
 - **Environment:** the corporate npm registry did not resolve, so `npm install` is left to a connected machine;
   pip's resolver hung on the OCR extra, so it is installed separately and stays optional.
 

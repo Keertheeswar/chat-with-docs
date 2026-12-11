@@ -1,0 +1,19 @@
+MERIDIAN LOGISTICS - PROCUREMENT POLICY (FIN-PROC-03)
+Effective 1 July 2026. Applies to every purchase of goods or services for the company.
+
+Quotes and approvals
+Purchases up to INR 50,000 may be made by the department head on a single quote.
+Purchases above INR 50,000 and up to INR 5,00,000 need two written quotes and the approval of the Finance Head.
+Purchases above INR 5,00,000 need three written quotes, the approval of the Finance Head and the approval of the CFO.
+A single-source exception, where only one vendor can supply the item, must be approved by the COO in writing before the order is placed.
+
+Vendor onboarding
+A new vendor is onboarded only after Finance receives the vendor's GST registration certificate, PAN and a cancelled cheque of the bank account to be paid. Onboarding takes up to 5 working days.
+The preferred vendor list is reviewed every quarter by Finance and the department heads.
+
+Payment terms
+Standard payment terms are net 45 days from the date of a correct invoice. Advance payments above 20% of the order value need the approval of the Finance Head.
+Invoices are paid only against a purchase order number; invoices without one are returned to the vendor.
+
+Purchase orders
+Every order above INR 10,000 needs a purchase order raised in the ERP before the goods are ordered. Verbal orders are not honoured.

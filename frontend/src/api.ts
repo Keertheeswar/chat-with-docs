@@ -1,6 +1,7 @@
 // Thin typed client over the REST API. Streaming endpoints return server-sent events over a POST,
 // which EventSource cannot do, so they are read with fetch + ReadableStream.
 
+import { createParser, type EventSourceMessage } from 'eventsource-parser'
 import type { AskEvent, Chunk, Collection, Conversation, Doc, DocumentMeta, EvalEvent, EvalRun, Facets, Folder, GoldenInfo, Health, Message, ModelsInfo, UISettings } from './types'
 
 export class ApiError extends Error {
@@ -113,7 +114,11 @@ export function retrievalBody(s: UISettings) {
 
 type SSEHandler = (event: string, data: unknown) => void
 
-/** POST and read a text/event-stream response, calling onEvent for every event until the stream ends. */
+/**
+ * POST and read a text/event-stream response, calling onEvent for every event until the stream ends.
+ * Parsing follows the SSE spec via eventsource-parser (multi-line data, comments, CRLF). A final event the server
+ * did not terminate with a blank line is still dispatched: the stream's end is treated as that blank line.
+ */
 export async function stream(path: string, body: unknown, apiKey: string, onEvent: SSEHandler, signal?: AbortSignal): Promise<void> {
   const response = await fetch(path, { ...json('POST', body, keyHeader(apiKey)), signal })
   if (!response.ok || !response.body) {
@@ -125,26 +130,17 @@ export async function stream(path: string, body: unknown, apiKey: string, onEven
     }
     throw new ApiError(response.status, String(detail))
   }
+  const parser = createParser({
+    onEvent: (event: EventSourceMessage) => onEvent(event.event ?? 'message', event.data ? JSON.parse(event.data) : {}),
+  })
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
-  let buffer = ''
   for (;;) {
     const { value, done } = await reader.read()
     if (done) break
-    buffer += decoder.decode(value, { stream: true })
-    let index: number
-    while ((index = buffer.indexOf('\n\n')) !== -1) {
-      const block = buffer.slice(0, index)
-      buffer = buffer.slice(index + 2)
-      let event = 'message'
-      let data = '{}'
-      for (const line of block.split('\n')) {
-        if (line.startsWith('event: ')) event = line.slice(7)
-        else if (line.startsWith('data: ')) data = line.slice(6)
-      }
-      onEvent(event, JSON.parse(data))
-    }
+    parser.feed(decoder.decode(value, { stream: true }))
   }
+  parser.feed(decoder.decode() + '\n\n')
 }
 
 /** Ask a question; `onEvent` receives the typed stream events. The cast is the one place the wire format meets the types. */

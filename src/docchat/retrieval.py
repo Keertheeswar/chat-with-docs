@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import time
+from collections import Counter
 from collections.abc import Generator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,6 +29,21 @@ _STOPWORDS = frozenset("a an and are as at be by for from has have if in is it i
 def tokenize(text: str) -> list[str]:
     """Lower-case word tokens, a few stopwords removed; dotted and hyphenated codes (v2.1, AB-123) stay whole."""
     return [t for t in _TOKEN.findall(text.lower()) if t not in _STOPWORDS]
+
+
+_TITLE_NOISE = frozenset("file document notes note memo copy final draft new old version".split())
+
+
+def distinctive_title_words(titles: dict[str, str]) -> dict[str, frozenset[str]]:
+    """Per document, the title words that identify it: four letters or more, not filler, and in no other title.
+
+    A word shared by several titles ("policy" in "Travel policy" and "IT security policy") says nothing about which
+    document a question means, so it is dropped; what remains ("travel", "security", "resume") is what a person would
+    say to name the document.
+    """
+    words = {doc_id: {t for t in tokenize(title) if len(t) >= 4 and t not in _TITLE_NOISE} for doc_id, title in titles.items()}
+    seen_in = Counter(t for ws in words.values() for t in ws)
+    return {doc_id: frozenset(t for t in ws if seen_in[t] == 1) for doc_id, ws in words.items()}
 
 
 @dataclass(frozen=True)
@@ -94,21 +110,31 @@ class KeywordIndex:
 
     ids: list[str] = field(default_factory=list)
     vocab: list[frozenset[str]] = field(default_factory=list)  # tokens per chunk: BM25+ scores every chunk, we keep only real matches
-    titles: list[frozenset[str]] = field(default_factory=list)  # title words per chunk (title and file name of its document)
+    titles: list[frozenset[str]] = field(default_factory=list)  # distinctive title words per chunk, see build()
     _bm25: BM25Plus | None = None
 
     @classmethod
     def build(cls, chunks: list[dict], titles: dict[str, str] | None = None) -> KeywordIndex:
         corpus = [tokenize(c["embed_text"]) for c in chunks]
         index = cls(ids=[c["id"] for c in chunks], vocab=[frozenset(t) for t in corpus])
-        index.titles = [frozenset(t for t in tokenize((titles or {}).get(c.get("document_id", ""), "")) if len(t) >= 3) for c in chunks]
+        index.titles = [distinctive_title_words(titles or {}).get(c.get("document_id", ""), frozenset()) for c in chunks]
         index._bm25 = BM25Plus(corpus) if corpus else None
         return index
 
     def title_matches(self, query: str, allowed: set[str] | None = None) -> list[str]:
-        """Chunks whose document title shares a word with the question, in document order."""
-        terms = {t for t in tokenize(query) if len(t) >= 3}
-        return [cid for cid, title in zip(self.ids, self.titles, strict=True) if title & terms and (allowed is None or cid in allowed)]
+        """Chunks of documents the question names, best BM25 match to the question first.
+
+        "Names" means the question contains a distinctive word of the document's title (see distinctive_title_words),
+        so "the resume" or "the travel policy" reaches that document, while "policy" alone, shared by three titles,
+        matches nothing. Within the named document, chunks that also share words with the question come first, so a
+        long document contributes its relevant pages rather than its first pages.
+        """
+        terms = tokenize(query)
+        matched = [i for i, title in enumerate(self.titles) if title & set(terms) and (allowed is None or self.ids[i] in allowed)]
+        if not matched:
+            return []
+        scores = self._bm25.get_scores(terms) if self._bm25 is not None else [0.0] * len(self.ids)
+        return [self.ids[i] for i in sorted(matched, key=lambda i: (-float(scores[i]), i))]
 
     def search(self, query: str, top_k: int, allowed: set[str] | None = None) -> list[tuple[str, float]]:
         if self._bm25 is None:
@@ -169,8 +195,8 @@ class Retriever:
         title_hits: list[str] = []
         if settings.mode == "hybrid":
             # A question that names a document ("the resume", "the travel policy") should reach that document even
-            # when its wording matches no passage. Chunks of documents whose title shares a word with the question
-            # form a third ranked list for the fusion below.
+            # when its wording matches no passage. Chunks of documents whose title has a distinctive word in common
+            # with the question form a third ranked list for the fusion below.
             title_hits = self.keyword_index(collection_id).title_matches(query, allowed)[: settings.candidates]
 
         t = time.perf_counter()
