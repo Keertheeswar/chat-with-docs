@@ -32,3 +32,16 @@ def test_valid_aadhaar_is_masked():
 def test_amounts_and_years_untouched():
     text = "Hotel limit INR 4,000 per night; policy from 2024; invoice 100045."
     assert pii.mask(text).text == text
+
+
+def test_keyed_placeholders_are_stable_and_restorable():
+    a = pii.mask("Call 98765 43210 or hr@x.example.", keyed=True)
+    b = pii.mask("Phone: 98765-43210 (HR: hr@x.example)", keyed=True)
+    phone = pii.placeholder("PHONE", "98765 43210")
+    assert phone in a.text and phone in b.text  # spacing and dashes do not change the token
+    assert a.values[phone] == "98765 43210" and b.values[phone] == "98765-43210"
+    assert a.counts == {"PHONE": 1, "EMAIL": 1}
+    assert pii.generic(a.text) == "Call [PHONE] or [EMAIL]."
+    restored, n = pii.restore(f"Ring {phone}, mail [EMAIL], id [PAN_abcdef].", a.values)
+    assert restored == "Ring 98765 43210, mail [EMAIL], id [PAN]." and n == 1
+    assert pii.mask("x").values == {} and pii.mask("hr@x.example").values == {}  # plain masking keeps no values

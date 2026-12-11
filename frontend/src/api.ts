@@ -49,7 +49,14 @@ export const api = {
   updateMetadata: (id: string, metadata: DocumentMeta) => request<Doc>(`/api/documents/${id}`, json('PATCH', { metadata })),
   moveDocument: (id: string, folderId: string | null) => request<Doc>(`/api/documents/${id}`, json('PATCH', folderId ? { folder_id: folderId } : { move_to_root: true })),
   updateChunkMetadata: (id: string, metadata: DocumentMeta) => request<Chunk>(`/api/chunks/${id}`, json('PATCH', { metadata })),
-  facets: (collectionId: string) => request<Facets>(`/api/collections/${collectionId}/facets`),
+  /** Chips for the chat composer; a scope narrows them to that chat's own knowledge. */
+  facets: (collectionId: string, scope?: { folder_ids?: string[]; document_ids?: string[] }) => {
+    const q = new URLSearchParams()
+    if (scope?.folder_ids?.length) q.set('folder_ids', scope.folder_ids.join(','))
+    if (scope?.document_ids?.length) q.set('document_ids', scope.document_ids.join(','))
+    const qs = q.toString()
+    return request<Facets>(`/api/collections/${collectionId}/facets${qs ? `?${qs}` : ''}`)
+  },
 
   folders: (collectionId: string) => request<Folder[]>(`/api/collections/${collectionId}/folders`),
   createFolder: (collectionId: string, name: string, parentId: string | null, metadata: DocumentMeta) =>
@@ -141,7 +148,7 @@ export async function stream(path: string, body: unknown, apiKey: string, onEven
 }
 
 export const ask = (conversationId: string, question: string, settings: UISettings, onEvent: SSEHandler, signal?: AbortSignal) =>
-  stream(`/api/conversations/${conversationId}/ask`, { question, retrieval: retrievalBody(settings), llm: llmBody(settings), mask_pii_in_answer: settings.mask_pii_in_answer }, settings.llm.api_key, onEvent, signal)
+  stream(`/api/conversations/${conversationId}/ask`, { question, retrieval: retrievalBody(settings), llm: llmBody(settings), reveal_pii: settings.reveal_pii }, settings.llm.api_key, onEvent, signal)
 
 export const runEval = (collectionId: string, golden: string, settings: UISettings, onEvent: SSEHandler, signal?: AbortSignal) =>
   stream(`/api/collections/${collectionId}/eval`, { golden, retrieval: retrievalBody(settings), llm: llmBody(settings) }, settings.llm.api_key, onEvent, signal)

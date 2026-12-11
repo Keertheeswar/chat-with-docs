@@ -115,10 +115,10 @@ export function SettingsPanel({ settings, onChange, models, health, compact = fa
         <div className="why">How many passages the model is shown. More raises recall for multi-part questions but adds noise and latency; the context budget ({health?.defaults.context_budget_chars ?? 6000} chars) caps the total anyway.</div>
       </label>
       <label className="toggle">
-        <input type="checkbox" checked={settings.mask_pii_in_answer} onChange={(e) => onChange((s) => ({ ...s, mask_pii_in_answer: e.target.checked }))} />
+        <input type="checkbox" checked={settings.reveal_pii} onChange={(e) => onChange((s) => ({ ...s, reveal_pii: e.target.checked }))} />
         <span>
-          Mask personal data in answers
-          <div className="why">Second line of defence after masking at upload: emails, phone numbers and ids are redacted from the model's reply before it reaches the screen.</div>
+          Show the real values behind redacted personal data
+          <div className="why">Emails, phone numbers, Aadhaar, PAN, card numbers and IPs are replaced by placeholders such as [EMAIL_3fa2c1] before indexing, and the originals are kept in a vault. The model only ever sees the placeholder; with this on, the placeholders it copies into the answer and the cited passages are swapped back for the real values on their way to the screen. Off: they stay as [EMAIL], and the reply is scanned once more.</div>
         </span>
       </label>
       <div className="small muted" style={{ marginTop: 10 }}>

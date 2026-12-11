@@ -178,7 +178,7 @@ export function ChatPanel(p: Props) {
         <div className="foot-note">
           <span>{p.settings.retrieval.mode} retrieval · top {p.settings.retrieval.top_k}</span>
           <span>temp {p.settings.llm.temperature} · top-p {p.settings.llm.top_p}</span>
-          {p.settings.mask_pii_in_answer && <span>PII masked in answers</span>}
+          <span>{p.settings.reveal_pii ? 'personal data revealed from the vault' : 'personal data masked'}</span>
           {p.health && !p.health.ollama_reachable && <span style={{ color: 'var(--bad)' }}>Ollama offline</span>}
         </div>
       </div>

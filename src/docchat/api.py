@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import __version__, observability
+from . import __version__, observability, pii
 from .answer import AnswerEngine, AskRequest
 from .chunking import STRATEGIES, ChunkingConfig
 from .config import Settings
@@ -65,7 +65,7 @@ class AppContext:
         embedder = OpenAIEmbedder(settings.llm_base_url, settings.llm_api_key, settings.embedding_model, batch_size=settings.embedding_batch_size, timeout=settings.timeout_seconds)
         llm = RoutingLLM(timeout=settings.timeout_seconds)
         retriever = Retriever(db, store, embedder)
-        return cls(settings, db, store, embedder, llm, retriever, Ingestor(db, store, embedder), AnswerEngine(retriever, llm, settings))
+        return cls(settings, db, store, embedder, llm, retriever, Ingestor(db, store, embedder), AnswerEngine(retriever, llm, settings, db.pii_vault))
 
 
 # ------------------------------------------------------------------------------------------- request models
@@ -131,7 +131,7 @@ class AskIn(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
     retrieval: RetrievalIn = RetrievalIn()
     llm: LLMIn = LLMIn()
-    mask_pii_in_answer: bool = True
+    reveal_pii: bool = True  # placeholders in the answer and passages are swapped back for the uploaded values
 
 
 class FeedbackIn(BaseModel):
@@ -343,11 +343,16 @@ def create_app(ctx: AppContext, frontend_dist: Path | None = None) -> FastAPI:
         return {k: v for k, v in ctx.db.get_chunk(chunk_id).items() if k != "embed_text"}
 
     @app.get("/api/collections/{collection_id}/facets")
-    def collection_facets(collection_id: str, ctx: AppContext = Depends(get_ctx)):
-        """Categories and tags present on any document or chunk, for the scope chips in the chat."""
+    def collection_facets(collection_id: str, folder_ids: str = "", document_ids: str = "", ctx: AppContext = Depends(get_ctx)):
+        """Categories and tags present on any document or chunk, for the filter chips in the chat.
+
+        ``folder_ids`` and ``document_ids`` (comma-separated) narrow the chips to a chat's own knowledge.
+        """
         require_collection(ctx, collection_id)
-        documents = with_folder_metadata(ctx.db.list_documents(collection_id), ctx.db.list_folders(collection_id))
-        return metadata_facets(documents, ctx.db.chunk_scope_rows(collection_id))
+        folders = ctx.db.list_folders(collection_id)
+        documents = with_folder_metadata(ctx.db.list_documents(collection_id), folders)
+        scope = documents_in_scope(documents, folders, [d for d in document_ids.split(",") if d], [f for f in folder_ids.split(",") if f])
+        return metadata_facets(documents, ctx.db.chunk_scope_rows(collection_id), scope)
 
     @app.api_route("/api/documents/{document_id}/file", methods=["GET", "HEAD"])  # HEAD lets the UI check that the original was kept
     def document_file(document_id: str, ctx: AppContext = Depends(get_ctx)):
@@ -552,12 +557,14 @@ def create_app(ctx: AppContext, frontend_dist: Path | None = None) -> FastAPI:
             body.retrieval.document_ids, body.retrieval.folder_ids = conv.get("document_ids") or [], conv.get("folder_ids") or []
         retrieval = retrieval_settings(ctx, conv["collection_id"], body.retrieval)
         llm = llm_settings(ctx, body.llm, x_llm_api_key)
-        history = [{"role": m["role"], "content": m["content"]} for m in ctx.db.list_messages(conversation_id)]
+        # Earlier answers were saved with the real values shown; the model gets them back as the same keyed placeholders
+        # it saw in the passages, so nothing from the vault reaches it through the history either.
+        history = [{"role": m["role"], "content": pii.mask(m["content"], keyed=True).text} for m in ctx.db.list_messages(conversation_id)]
         user_msg = ctx.db.add_message(new_id("msg"), conversation_id, "user", body.question.strip())
         if conv["title"] == "New chat":
             ctx.db.execute("UPDATE conversations SET title = ? WHERE id = ?", (body.question.strip()[:60], conversation_id))
         assistant_id = new_id("msg")
-        request = AskRequest(conv["collection_id"], body.question.strip(), history, retrieval, llm, body.mask_pii_in_answer)
+        request = AskRequest(conv["collection_id"], body.question.strip(), history, retrieval, llm, body.reveal_pii)
 
         def stream() -> Iterator[str]:
             yield sse("start", {"user_message_id": user_msg["id"], "assistant_message_id": assistant_id})

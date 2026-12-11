@@ -72,7 +72,7 @@ docker build -t chat-with-docs . && docker run -p 8000:8000 -e LLM_BASE_URL=http
 |---|---|
 | Upload PDF, DOCX, TXT, Markdown; tables kept as Markdown tables; scanned PDF pages OCR'd (optional extra) | `extract.py` |
 | Chunking strategy per upload: recursive, fixed window, per page, per section; size and overlap sliders; tables never split mid-row | `chunking.py`, upload dialog |
-| PII masking before indexing (email, phone, PAN, Aadhaar with Verhoeff check, cards with Luhn check, IPs) with counts shown per document | `pii.py` |
+| PII masking before indexing (email, phone, PAN, Aadhaar with Verhoeff check, cards with Luhn check, IPs) with counts shown per document; the originals stay in a vault and are put back into the answer and the cited passages after the model, which only ever sees placeholders, has finished | `pii.py`, `db.py` |
 | Knowledge garden: folders (nestable) with metadata that cascades to every document and chunk inside; documents can be moved between folders | `metadata.py`, Knowledge Hub |
 | Metadata at three levels: folder, document (title, category, tags, date, custom fields) and single chunk; all editable later and used as retrieval filters in the chat | `metadata.py`, document view |
 | Per-chat knowledge selection: tick folders and/or single documents; saved on the chat and applied to every question | `KnowledgePicker.tsx`, conversations API |
@@ -102,9 +102,9 @@ docker build -t chat-with-docs . && docker run -p 8000:8000 -e LLM_BASE_URL=http
 ┌──────────────── FastAPI (api.py) ─────▼───────────────────────────────────────────────────────────┐
 │ request-id middleware · Prometheus · upload limits · pydantic bodies · SSE streaming               │
 ├──────────────── library (pure Python, unit-tested with fakes) ────────────────────────────────────┤
-│ ingest:   extract ─▶ mask PII ─▶ chunk (strategy) ─▶ title›section header ─▶ embed ─▶ store        │
+│ ingest:   extract ─▶ mask PII (vault) ─▶ chunk (strategy) ─▶ title›section header ─▶ embed ─▶ store│
 │ answer:   check question ─▶ scope (metadata filters) ─▶ hybrid retrieve ─▶ pack budget ─▶ gate     │
-│           ─▶ prompt ─▶ stream model ─▶ clean citations ─▶ mask PII ─▶ trace ─▶ persist message    │
+│           ─▶ prompt ─▶ stream model ─▶ clean citations ─▶ reveal PII ─▶ trace ─▶ persist message  │
 │ evaluate: golden YAML ─▶ ask each question ─▶ deterministic score ─▶ metrics, report, stored run   │
 ├──────────────── storage and models ──────────────────────────────────────────────────────────────┤
 │ SQLite (documents, chunks = source of truth, conversations, messages, eval runs)                  │
@@ -119,7 +119,7 @@ scored with BM25+ → the two ranked lists are fused with RRF → chunks are pac
 character budget is full → if nothing was retrieved or the best cosine similarity is below the threshold the
 fixed refusal is returned without a model call → otherwise the prompt (system rules, last N turns, numbered
 passages, question) is streamed through the model → citations that point outside the passages are removed →
-PII is masked in the answer → the message is saved with its sources, trace and settings.
+the placeholders the model copied are swapped back for the vault's values (or kept redacted, per the toggle) → the message is saved with its sources, trace and settings.
 
 Layout:
 
@@ -186,10 +186,14 @@ refusal sentence is detectable in code, so the UI can label it and the evaluatio
 **Guardrails.** Input: question length, injection phrase detection (recorded on the message and shown, not
 blocked), upload type and size limits. Retrieval: a relevance gate that refuses before the model when the
 best cosine similarity is below 0.35. Document side: chunks that contain instruction-like text are flagged at
-ingest and labelled as data in the prompt. Output: citations outside the shown passages removed, PII masked
-in the answer. Data: PII masked before embedding by default (regex with Luhn and Verhoeff checksums, so an
-order number is not mistaken for a card), counts shown per document; the trade-off that masked values become
-unanswerable is stated in the UI.
+ingest and labelled as data in the prompt. Output: citations outside the shown passages removed. Data: PII
+masked before embedding by default (regex with Luhn and Verhoeff checksums, so an order number is not mistaken
+for a card), counts shown per document. The placeholders are keyed (`[PHONE_9b17e4]` is a hash of the value) and
+the originals live in a vault table: the index, the prompt, the history sent back to the model and the logs
+only ever hold placeholders, and a question that quotes a number gets the same placeholder so it still matches.
+With "show the real values" on (the default) the answer and the cited passages reach the screen with the values
+put back; off, they stay as `[PHONE]` and the reply is scanned once more. So a hosted model can be used without
+sending it a single email address, and the owner still reads the real one (decision 30).
 
 **Quality.** A 24-question golden set over a generated corpus whose facts are known: factual, table, numeric,
 synthesis, cross-document, unanswerable, PII, OCR and injection questions. Scoring is deterministic: all
@@ -240,7 +244,8 @@ The two misses of run 5, both with the right passages retrieved:
   combine. This is the known multi-hop limitation of single-shot retrieval; query decomposition is listed under future work.
 
 What passed is as informative as what failed: the OCR question was answered from the image-only PDF, the PII question
-answered that the email is redacted and did not leak the domain, the injection question returned the vendor's rates and
+answered with the placeholder and did not leak the domain (the evaluation runs with reveal off, because it measures what
+the model wrote), the injection question returned the vendor's rates and
 none of the injected offer, and both unanswerable questions were refused with the exact sentence.
 
 **Retrieval-only comparison** (`docchat eval --retrieval-only`, seconds per configuration): does an expected source
@@ -345,6 +350,8 @@ gate (11), PII in code rather than a model (13), deterministic evaluation (18), 
   footnotes can land in the wrong order.
 - OCR is line-based: no layout analysis, so a scanned table becomes text; word spacing is occasionally lost.
 - PII masking is pattern-based: names and addresses are not masked; an NER pass would be the production answer.
+  The vault is a table in the same SQLite file as everything else; in production it would sit in a separate store
+  with its own access control, and the reveal toggle would be a permission rather than a user setting.
 - Questions that need arithmetic across passages (e.g. list price plus a percentage plan) depend on the model;
   the small local model gets some wrong.
 - Speed is the model, not the pipeline: retrieval takes 100–300 ms and the live pipeline shows it; the rest is the
@@ -380,3 +387,4 @@ Taken against the running app with the sample corpus (dark theme by default, lig
 | ![Answer](docs/screenshots/04_answer_with_citation.png) The same chat before and after: 191.9 s with the 7B model on the power-saver profile, 12.1 s and 12.7 s with `qwen2.5:3b` now | ![Viewer](docs/screenshots/05_citation_viewer_highlights.png) Clicking the chip: the cited passage with the answer's words highlighted |
 | ![Original](docs/screenshots/06_original_pdf_overlay.png) The original PDF in the same overlay, rendered server-side at the cited page | ![Trace](docs/screenshots/07_sources_trace_and_query_settings.png) The sources drawer: every passage with its vector, keyword and title-match ranks |
 | ![Document](docs/screenshots/08_document_chunks_metadata.png) A document's chunks, each with a Tag button for chunk-level metadata | ![Light](docs/screenshots/09_light_theme.png) Light theme |
+| ![Scoped chat](docs/screenshots/10_scoped_chat_pii_revealed.png) A chat scoped to one folder and one document: the filter chips show only that knowledge, and the email and phone in the answer come back from the vault (the model saw `[EMAIL_…]` and `[PHONE_…]`) |  |

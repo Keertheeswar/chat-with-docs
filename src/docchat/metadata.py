@@ -123,10 +123,11 @@ def resolve_scope(documents: list[dict], chunks: list[dict], filters: dict | Non
     ``chunks`` need only ``id``, ``document_id`` and ``metadata``. Resolved per chunk so that a single table or
     section tagged by the user is found even when its document carries no metadata at all.
     """
-    if not active(filters) and not document_ids:
+    if not active(filters) and document_ids is None:
         return None
+    # An empty list is a real scope (the chat's documents were deleted), not "search everything": it yields no chunks.
     doc_meta = {d["id"]: d.get("metadata") or {} for d in documents}
-    wanted_docs = set(document_ids) if document_ids else None
+    wanted_docs = set(document_ids) if document_ids is not None else None
     return tuple(
         c["id"] for c in chunks
         if (wanted_docs is None or c["document_id"] in wanted_docs)
@@ -134,13 +135,20 @@ def resolve_scope(documents: list[dict], chunks: list[dict], filters: dict | Non
     )
 
 
-def facets(documents: list[dict], chunks: list[dict]) -> dict:
-    """Distinct values the UI offers as scope chips: every category and tag on any document or chunk, with counts."""
+def facets(documents: list[dict], chunks: list[dict], document_ids: list[str] | None = None) -> dict:
+    """Distinct values the UI offers as scope chips: every category and tag on any document or chunk, with counts.
+
+    ``document_ids`` narrows the count to a chat's own knowledge, so a chat scoped to one document is not offered
+    the whole garden's chips. None means every document.
+    """
     categories: dict[str, int] = {}
     tags: dict[str, int] = {}
     keys: set[str] = set()
     doc_meta = {d["id"]: d.get("metadata") or {} for d in documents}
+    wanted = set(document_ids) if document_ids is not None else None
     for c in chunks:
+        if wanted is not None and c["document_id"] not in wanted:
+            continue
         meta = effective(doc_meta.get(c["document_id"]), c.get("metadata"))
         keys.update(k for k in meta if k not in ("title", "date"))
         if meta.get("category"):

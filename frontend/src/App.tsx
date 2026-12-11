@@ -58,7 +58,7 @@ export default function App() {
     setCollections(list)
     setCollectionId((current) => (current && list.some((c) => c.id === current) ? current : (list[0]?.id ?? null)))
   }, [])
-  const loadFacets = useCallback((id: string) => api.facets(id).then(setFacets).catch(() => setFacets(null)), [])
+  const loadFacets = useCallback((id: string, scope?: { folder_ids?: string[]; document_ids?: string[] }) => api.facets(id, scope).then(setFacets).catch(() => setFacets(null)), [])
   const loadCollection = useCallback(async (id: string) => {
     const [docs, fs, convs] = await Promise.all([api.documents(id), api.folders(id), api.conversations(id)])
     setDocuments(docs)
@@ -245,6 +245,12 @@ export default function App() {
 
   const garden = collections.find((c) => c.id === collectionId) ?? null
   const conversation = conversations.find((c) => c.id === conversationId) ?? null
+  // The composer's filter chips follow the open chat's knowledge: a chat on one document is not offered the whole garden.
+  const scopeKey = JSON.stringify([conversation?.folder_ids ?? [], conversation?.document_ids ?? []])
+  useEffect(() => {
+    if (collectionId && page === 'agents') loadFacets(collectionId, conversation ? { folder_ids: conversation.folder_ids, document_ids: conversation.document_ids } : undefined)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [collectionId, conversationId, scopeKey, page, loadFacets])
   const selectedMessage = messages.find((m) => m.id === selectedMessageId) ?? null
   const openDoc = openDocId ? documents.find((d) => d.id === openDocId) ?? null : null
   const scopeLabel = !conversation ? 'no chat' : (conversation.folder_ids?.length || conversation.document_ids?.length)

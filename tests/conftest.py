@@ -82,7 +82,7 @@ def ctx(settings: Settings, fake_llm: FakeLLM, tmp_path: Path) -> AppContext:
     retriever = Retriever(db, store, embedder)
     golden_dir = tmp_path / "golden"
     golden_dir.mkdir()
-    return AppContext(settings, db, store, embedder, fake_llm, retriever, Ingestor(db, store, embedder), AnswerEngine(retriever, fake_llm, settings), golden_dir)
+    return AppContext(settings, db, store, embedder, fake_llm, retriever, Ingestor(db, store, embedder), AnswerEngine(retriever, fake_llm, settings, db.pii_vault), golden_dir)
 
 
 @pytest.fixture

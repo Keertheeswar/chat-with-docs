@@ -229,6 +229,7 @@ export interface RetrievalChoice {
 export interface UISettings {
   llm: LLMChoice
   retrieval: RetrievalChoice
-  mask_pii_in_answer: boolean
+  /** Swap the placeholders the model copied back for the uploaded values; off keeps them as [EMAIL]. */
+  reveal_pii: boolean
   theme: 'dark' | 'light'
 }

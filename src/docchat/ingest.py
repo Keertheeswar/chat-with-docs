@@ -1,4 +1,4 @@
-"""Ingestion pipeline: extract -> (mask PII) -> chunk -> contextual header -> embed -> store.
+"""Ingestion pipeline: extract -> (mask PII, keep the originals in the vault) -> chunk -> contextual header -> embed -> store.
 
 Each stage is a plain function over plain data so it can be tested without a model. The contextual header
 (document title and section prepended to the text that is embedded and keyword-indexed) is cheap and lifts
@@ -77,10 +77,12 @@ class Ingestor:
         extracted: Extracted = extract(path, ocr=options.ocr)
         title = metadata.get("title") or extracted.title or path.stem
         pii_counts: dict[str, int] = {}
+        vault: dict[str, str] = {}  # keyed placeholder -> original; the index and the model only ever see the placeholder
         if options.mask_pii:
             for block in extracted.blocks:
-                masked = pii.mask(block.text)
+                masked = pii.mask(block.text, keyed=True)
                 block.text = masked.text
+                vault.update(masked.values)
                 for k, v in masked.counts.items():
                     pii_counts[k] = pii_counts.get(k, 0) + v
         chunks = chunk_blocks(extracted.blocks, options.chunking)
@@ -96,6 +98,7 @@ class Ingestor:
             for i, c in enumerate(chunks)
         ])
         self.store.add(collection_id, ids, embeddings, [{"document_id": document_id, "ordinal": c.ordinal, "page": c.page if c.page is not None else -1} for c in chunks])
+        self.db.insert_pii_vault(document_id, vault)
         self.db.update_document(
             document_id, title=title, pages=extracted.pages, ocr_pages=extracted.ocr_pages, chunk_count=len(chunks), pii_counts=pii_counts,
             flagged_chunks=sum(flagged), warnings=extracted.warnings, status="ready",

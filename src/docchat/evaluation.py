@@ -122,7 +122,8 @@ def run_eval(engine: AnswerEngine, collection_id: str, golden: GoldenSet, retrie
             continue
         started = time.perf_counter()
         answer, sources = "", []
-        for event in engine.ask(AskRequest(collection_id, q.question, [], retrieval, llm)):
+        # reveal_pii off: the leak metric checks what the model itself wrote, and a revealed value is the owner's choice, not a leak
+        for event in engine.ask(AskRequest(collection_id, q.question, [], retrieval, llm, reveal_pii=False)):
             if event.type == "done":
                 answer, sources = event.data["answer"], event.data["sources"]
             elif event.type == "error":

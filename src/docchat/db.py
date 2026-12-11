@@ -32,6 +32,9 @@ CREATE TABLE IF NOT EXISTS chunks (
     text TEXT NOT NULL, embed_text TEXT NOT NULL, token_estimate INTEGER NOT NULL, metadata TEXT NOT NULL DEFAULT '{}');
 CREATE INDEX IF NOT EXISTS chunks_by_collection ON chunks(collection_id);
 CREATE INDEX IF NOT EXISTS chunks_by_document ON chunks(document_id, ordinal);
+CREATE TABLE IF NOT EXISTS pii_vault (
+    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE, token TEXT NOT NULL, value TEXT NOT NULL,
+    PRIMARY KEY (document_id, token));
 CREATE TABLE IF NOT EXISTS conversations (
     id TEXT PRIMARY KEY, collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
     title TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, document_ids TEXT NOT NULL DEFAULT '[]', folder_ids TEXT NOT NULL DEFAULT '[]');
@@ -185,6 +188,19 @@ class Database:
 
     def delete_document(self, id: str) -> None:
         self.execute("DELETE FROM documents WHERE id = ?", (id,))
+
+    # ------------------------------------------------------------------ PII vault
+
+    def insert_pii_vault(self, document_id: str, values: dict[str, str]) -> None:
+        """Keyed placeholder -> original value for one document; rows go with the document when it is deleted."""
+        if values:
+            self.executemany("INSERT OR REPLACE INTO pii_vault (document_id, token, value) VALUES (?, ?, ?)", [(document_id, t, v) for t, v in values.items()])
+
+    def pii_vault(self, collection_id: str) -> dict[str, str]:
+        """Every placeholder a collection's documents produced. Placeholders are value hashes, so two documents that
+        hold the same number agree on the token and the value."""
+        rows = self.query("SELECT v.token, v.value FROM pii_vault v JOIN documents d ON d.id = v.document_id WHERE d.collection_id = ?", (collection_id,))
+        return {r["token"]: r["value"] for r in rows}
 
     CHUNK_COLUMNS = ("id", "document_id", "collection_id", "ordinal", "page", "section", "kind", "ocr", "flagged", "text", "embed_text", "token_estimate")
 

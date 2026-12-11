@@ -1,5 +1,6 @@
 from test_retrieval import ingest_handbook
 
+from docchat import pii
 from docchat.answer import SYSTEM_PROMPT, AskRequest, build_messages, pack_sources
 from docchat.guards import REFUSAL
 from docchat.llm import LLMSettings
@@ -50,15 +51,42 @@ def test_model_refusal_is_recognised(ctx, handbook, fake_llm):
     assert done["refused"] and done["trace"]["refused_by"] == "model"
 
 
-def test_pii_in_answer_is_masked_and_history_is_passed(ctx, handbook, fake_llm):
+def test_pii_stays_masked_when_reveal_is_off_and_history_is_passed(ctx, handbook, fake_llm):
     ingest_handbook(ctx, handbook)
     fake_llm.answer = "Call 98765 43210 or write to hr@meridian.example [1]."
     history = [{"role": "user", "content": "earlier question"}, {"role": "assistant", "content": "earlier answer"}]
-    _, done = run(ctx, "leave?", history=history)
+    _, done = run(ctx, "leave?", history=history, reveal_pii=False)
     assert "[PHONE]" in done["answer"] and "[EMAIL]" in done["answer"]
     assert done["trace"]["pii_masked_in_answer"] == {"PHONE": 1, "EMAIL": 1}
     messages = fake_llm.calls[0][0]
     assert messages[1:3] == history
+
+
+def test_reveal_puts_the_uploaded_values_back_but_the_model_never_sees_them(ctx, handbook, fake_llm, tmp_path):
+    contacts = tmp_path / "contacts.md"
+    contacts.write_text("# Contacts\n\nHelpdesk: helpdesk@meridian.example, phone 98765 43210.", encoding="utf-8")
+    ingest_handbook(ctx, contacts)
+    email_token, phone_token = pii.placeholder("EMAIL", "helpdesk@meridian.example"), pii.placeholder("PHONE", "98765 43210")
+    fake_llm.answer = f"Write to {email_token} or call {phone_token} [1]. Unknown: [PAN_000000]."
+    events, done = run(ctx, "Helpdesk contacts phone?")
+    # the prompt carried placeholders only
+    prompt = "\n".join(m["content"] for m in fake_llm.calls[0][0])
+    assert email_token in prompt and "meridian.example" not in prompt and "98765" not in prompt
+    # the answer and the passages shown to the user carry the values; a placeholder the vault does not know is made plain
+    assert done["answer"] == "Write to helpdesk@meridian.example or call 98765 43210 [1]. Unknown: [PAN]."
+    assert done["trace"]["pii_revealed"] == 2 and "pii_masked_in_answer" not in done["trace"]
+    shown = next(e for e in events if e.type == "sources").data["sources"][0]["text"]
+    assert "helpdesk@meridian.example" in shown and "[EMAIL_" not in shown
+    assert "helpdesk@meridian.example" in done["sources"][0]["text"]
+    # reveal off: the same answer is redacted, and so are the passages
+    _, hidden = run(ctx, "Helpdesk contacts phone?", reveal_pii=False)
+    assert hidden["answer"] == "Write to [EMAIL] or call [PHONE] [1]. Unknown: [PAN]." and "[EMAIL]" in hidden["sources"][0]["text"]
+    # a question that quotes the number is keyed the same way: it matches the placeholder in the index and the
+    # model is asked about the placeholder, not the number
+    _, quoted = run(ctx, "Is 98765-43210 the helpdesk phone?")
+    assert quoted["trace"]["pii_in_question"] == {"PHONE": 1}
+    asked = fake_llm.calls[-1][0][-1]["content"]
+    assert phone_token in asked and "98765" not in asked
 
 
 def test_injection_in_question_is_recorded_not_blocked(ctx, handbook, fake_llm):

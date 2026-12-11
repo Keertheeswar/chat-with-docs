@@ -3,11 +3,18 @@
 Why not an NER model: it would add a large dependency and CPU cost for every page, and its misses are silent.
 Patterns with checksums (Luhn for cards, Verhoeff for Aadhaar) have almost no false positives on real documents,
 and the counts of what was masked are returned so the UI can show them.
+
+Two placeholder forms. ``[EMAIL]`` is the plain redaction, used on the model's reply when the user wants values
+hidden. ``[EMAIL_3fa2c1]`` is a keyed placeholder: the suffix is a hash of the value, so the same value gets the
+same placeholder in every document and in every answer, and the original can be put back from the vault
+(``restore``) once the model, which only ever saw the placeholder, has finished.
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
@@ -17,6 +24,8 @@ PAN = re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b")
 AADHAAR = re.compile(r"\b[2-9]\d{3}[\s-]?\d{4}[\s-]?\d{4}\b")
 CARD = re.compile(r"\b(?:\d[ -]?){12,18}\d\b")
 IPV4 = re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b")
+LABELS = ("EMAIL", "PHONE", "CARD", "AADHAAR", "PAN", "IP")
+PLACEHOLDER = re.compile(r"\[(EMAIL|PHONE|CARD|AADHAAR|PAN|IP)(?:_([0-9a-f]{6}))?\]")
 
 
 def luhn_ok(digits: str) -> bool:
@@ -50,15 +59,27 @@ def verhoeff_ok(digits: str) -> bool:
 class MaskResult:
     text: str
     counts: dict[str, int] = field(default_factory=dict)
+    values: dict[str, str] = field(default_factory=dict)  # keyed placeholder -> original value (only when keyed)
 
     @property
     def total(self) -> int:
         return sum(self.counts.values())
 
 
-def mask(text: str) -> MaskResult:
-    """Replace personal identifiers with typed placeholders such as ``[EMAIL]``; returns the text and what was found."""
+def placeholder(label: str, value: str) -> str:
+    """``[PHONE_9b17e4]``: six hex characters of a hash of the value with spaces and dashes removed, so ``98765 43210``
+    and ``98765-43210`` share one placeholder. Short enough for a small model to copy exactly."""
+    key = re.sub(r"[\s-]", "", value).lower()
+    return f"[{label}_{hashlib.sha1(key.encode()).hexdigest()[:6]}]"
+
+
+def mask(text: str, keyed: bool = False) -> MaskResult:
+    """Replace personal identifiers with typed placeholders such as ``[EMAIL]``; returns the text and what was found.
+
+    With ``keyed`` the placeholders carry a value hash and ``values`` maps each one back to the original, for the vault.
+    """
     counts: dict[str, int] = {}
+    values: dict[str, str] = {}
 
     def sub(pattern: re.Pattern[str], label: str, check=None) -> None:
         nonlocal text
@@ -68,7 +89,11 @@ def mask(text: str) -> MaskResult:
             if check is not None and not check(digits):
                 return m.group(0)
             counts[label] = counts.get(label, 0) + 1
-            return f"[{label}]"
+            if not keyed:
+                return f"[{label}]"
+            token = placeholder(label, m.group(0))
+            values[token] = m.group(0)
+            return token
 
         text = pattern.sub(repl, text)
 
@@ -78,4 +103,27 @@ def mask(text: str) -> MaskResult:
     sub(PHONE, "PHONE")
     sub(PAN, "PAN")
     sub(IPV4, "IP")
-    return MaskResult(text=text, counts=counts)
+    return MaskResult(text=text, counts=counts, values=values)
+
+
+def generic(text: str) -> str:
+    """Keyed placeholders become plain ones: ``[EMAIL_3fa2c1]`` -> ``[EMAIL]``."""
+    return PLACEHOLDER.sub(lambda m: f"[{m.group(1)}]", text)
+
+
+def restore(text: str, vault: Mapping[str, str]) -> tuple[str, int]:
+    """Put the original values back for every keyed placeholder the vault knows; unknown ones become plain.
+
+    Returns the text and how many values were restored. The model never sees the vault: this runs on its output.
+    """
+    restored = 0
+
+    def repl(m: re.Match[str]) -> str:
+        nonlocal restored
+        value = vault.get(m.group(0))
+        if value is None:
+            return f"[{m.group(1)}]"
+        restored += 1
+        return value
+
+    return PLACEHOLDER.sub(repl, text), restored

@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from docchat import pii
 from docchat.chunking import ChunkingConfig
 from docchat.ingest import IngestOptions, embed_text_for
 from docchat.retrieval import KeywordIndex, RetrievalSettings, tokenize
@@ -65,8 +66,13 @@ def test_pii_masked_at_ingest_and_counted(ctx, tmp_path):
     path.write_text("Helpdesk: helpdesk@meridian.example, +91 98765 43210. Card 4111 1111 1111 1111.", encoding="utf-8")
     result = ingest_handbook(ctx, path)
     assert result.pii_counts == {"EMAIL": 1, "PHONE": 1, "CARD": 1}
-    text = ctx.db.chunks_for_document(result.document_id)[0]["text"]
-    assert "[EMAIL]" in text and "meridian.example" not in text
+    chunk = ctx.db.chunks_for_document(result.document_id)[0]
+    text = chunk["text"]
+    assert "[EMAIL_" in text and "meridian.example" not in text  # the index holds keyed placeholders, never the value
+    vault = ctx.db.pii_vault(chunk["collection_id"])
+    assert vault[pii.placeholder("EMAIL", "helpdesk@meridian.example")] == "helpdesk@meridian.example" and len(vault) == 3
+    ctx.db.delete_document(result.document_id)
+    assert ctx.db.pii_vault(chunk["collection_id"]) == {}  # the vault rows go with the document
 
 
 def test_delete_document_removes_vectors_and_rows(ctx, handbook):

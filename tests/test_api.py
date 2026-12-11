@@ -83,6 +83,12 @@ def test_ask_streams_and_persists_conversation(client, collection, handbook, fak
     # second turn carries history to the model
     client.post(f"/api/conversations/{conv['id']}/ask", json={"question": "And what is the maximum leave balance?"})
     assert len(fake_llm.calls[1][0]) == 4  # system, user, assistant, user
+    # a revealed value in an earlier answer goes back to the model as the keyed placeholder, never as the value
+    fake_llm.answer = "Mail hr@meridian.example [1]."
+    client.post(f"/api/conversations/{conv['id']}/ask", json={"question": "Leave accrues per month, and the HR mail?"})
+    client.post(f"/api/conversations/{conv['id']}/ask", json={"question": "Leave accrues per month, once more?"})
+    history_text = "\n".join(m["content"] for m in fake_llm.calls[3][0][1:-1])
+    assert "meridian.example" not in history_text and "[EMAIL_" in history_text
     assert client.delete(f"/api/conversations/{conv['id']}").status_code == 204
 
 
@@ -154,6 +160,15 @@ def test_folders_carry_metadata_and_scope_chats(client, collection, handbook, tm
     facets = client.get(f"/api/collections/{cid}/facets").json()
     assert facets["categories"] == [{"value": "HR", "chunks": doc["chunk_count"]}]
     assert [t["value"] for t in facets["tags"]] == ["leave", "policy"]
+    # chips offered to a chat follow its knowledge: the IT document alone has no category or tag
+    assert client.get(f"/api/collections/{cid}/facets", params={"document_ids": it_doc["id"]}).json()["categories"] == []
+    assert client.get(f"/api/collections/{cid}/facets", params={"folder_ids": hr["id"]}).json()["categories"] == [{"value": "HR", "chunks": doc["chunk_count"]}]
+    # a chat whose only document was deleted answers from nothing rather than from the whole garden
+    gone = upload(client, cid, other)
+    orphan = client.post(f"/api/collections/{cid}/conversations", json={"document_ids": [gone["id"]]}).json()
+    client.delete(f"/api/documents/{gone['id']}")
+    r = client.post(f"/api/conversations/{orphan['id']}/ask", json={"question": "password rotation"})
+    assert next(d for n, d in sse_events(r.text) if n == "sources")["sources"] == [] and sse_events(r.text)[-1][1]["refused"]
     # a chat on the HR folder (sub-folders included) never sees the IT document
     conv = client.post(f"/api/collections/{cid}/conversations", json={"folder_ids": [hr["id"]]}).json()
     r = client.post(f"/api/conversations/{conv['id']}/ask", json={"question": "password rotation"})

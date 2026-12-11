@@ -8,7 +8,7 @@ const KEY = 'docchat.settings.v2'
 export const DEFAULT_SETTINGS: UISettings = {
   llm: { provider: 'ollama', base_url: 'https://api.openai.com/v1', model: '', api_key: '', temperature: 0, top_p: 0.9, top_k: null, max_tokens: 400 },
   retrieval: { mode: 'hybrid', top_k: 5, filters: {} },
-  mask_pii_in_answer: true,
+  reveal_pii: true,
   theme: 'dark',
 }
 
