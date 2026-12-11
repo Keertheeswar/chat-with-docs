@@ -108,6 +108,29 @@ maps each piece to a managed service.
 7. Postgres and a managed vector store behind the two existing interfaces; authentication and per-collection
    access.
 
+## Changes along the way
+
+What the project looked like at the start and what it became, in the order it happened.
+
+- **Model:** `qwen2.5:7b` chosen on a four-question check → compared on the full golden set against the 3B and
+  1.5B → `qwen2.5:3b` as the default, the others removed.
+- **Prompt:** a long rule list → a lean prompt with the citation rule and a worked example in the first line,
+  because a small model follows the first instruction best; context budget 6,000 → 3,200 characters, history 4
+  turns → 2, answers capped at 400 tokens.
+- **Retrieval:** vector only → hybrid BM25+ and cosine with rank fusion → a title-match list added so a question
+  about "the resume" finds the resume.
+- **Metadata:** per document → folders with cascading metadata → chunk-level tags, all usable as filters.
+- **Knowledge for a chat:** every chat read the whole collection → a chat picks folders and files first, and the
+  filter chips follow that choice.
+- **PII:** plain `[EMAIL]` placeholders → keyed placeholders with a vault, values restored after the model, the
+  question keyed the same way.
+- **Interface:** three panes always open → a sleek dark chat with the orb and the live pipeline → a home screen
+  with two 3D cards, each area full width, sources in a drawer, answers that keep streaming across chats.
+- **Ollama client:** the OpenAI-compatible endpoint → the native `/api/chat`, because the compatibility layer
+  ignores the options that matter on a CPU (context size, keep-alive, thread count).
+- **Evaluation:** one full run → seven runs kept side by side in the README, including the ones that did worse,
+  plus a retrieval-only matrix because a full run on this CPU takes half an hour.
+
 ## Difficulties, and how they were fixed
 
 - **An answer took 191 seconds.** Retrieval took 80 ms; the laptop was on its power-saver profile at 740 MHz.
