@@ -376,20 +376,35 @@ gate (11), PII in code rather than a model (13), deterministic evaluation (18), 
 
 ## What I would do with more time
 
-In the order I would actually do them, because each one is answered by the golden set:
+Roughly in the order I would do them. The first four are measured by the golden set as it stands; the rest need
+the product to grow around them.
 
-1. A cross-encoder reranker on the fused top 20, measured with the same golden set.
-2. Query rewriting for follow-up questions ("and the cap?") into standalone questions, as an optional step.
-3. Highlight the cited sentence inside the source passage rather than the whole chunk.
-4. Semantic chunking as a fifth strategy, and a chunk preview before committing an upload.
-5. An LLM-as-judge metric for free-text quality next to the deterministic one, calibrated on the golden set.
-6. Incremental BM25 and a Postgres backend behind the same two interfaces.
-7. Browser tests for the upload and chat flows; a small vitest suite for the SSE parser and the answer renderer.
-8. A short screen recording of the app.
-9. Named-entity recognition (NER) for PII: the regex masking covers emails, phones, PAN, Aadhaar, cards and IPs, but
-   not names or addresses. A spaCy or Presidio pass at upload would mask those too, feeding the same vault and the
-   same reveal step, at the cost of a large dependency and a few seconds of CPU per page. Not added here because
-   its misses are silent, and a reviewer should know exactly what is and is not masked (decision 13).
+1. A cross-encoder reranker on the fused top 20, measured on the same golden set, to see whether the uncited
+   answer and the ranking of the OCR memo improve.
+2. Query decomposition for multi-hop questions (the RouteIQ price needs the meeting notes first, then the
+   catalogue), and rewriting of follow-ups ("and the cap?") into standalone questions.
+3. Run the golden set against a hosted model through the same client and publish the row next to the local
+   ones, so the trade-off between privacy, cost and accuracy is a table rather than a claim.
+4. An LLM-as-judge score for answer quality next to the deterministic one, calibrated against the golden set so
+   the two are known to agree before the judge is trusted on new questions.
+5. Named-entity recognition for PII: the regex masking covers emails, phones, PAN, Aadhaar, cards and IPs, but
+   not names or addresses. A spaCy or Presidio pass at upload would mask those too, feeding the same vault and
+   the same reveal step, at the cost of a large dependency and a few seconds of CPU per page. Not added here
+   because its misses are silent, and a reviewer should know exactly what is and is not masked (decision 13).
+6. Ingestion as a background job with progress and retry, so a large upload or an OCR-heavy PDF never holds a
+   request, and a changed document can be re-indexed in place with its old chunks swapped out atomically.
+7. Semantic chunking as a fifth strategy, with a chunk preview before the upload is committed, so the choice of
+   strategy is made by looking rather than by guessing.
+8. The evaluation in CI against a staging model, blocking a deploy when accuracy drops, plus a weekly review of
+   sampled production questions using the thumbs-up and thumbs-down already stored with each answer.
+9. Authentication and per-collection access, so a garden can be shared with a team without sharing every garden,
+   and the reveal of personal data becomes a permission rather than a user setting.
+10. Postgres and a managed vector store behind the two existing interfaces, with incremental BM25 instead of a
+    rebuild per change, and a cache of query embeddings for repeated questions.
+11. Tracing per stage with OpenTelemetry so the timings shown in the UI are also visible across many users, with
+    alerts on refusal rate and p95 generation time.
+12. Browser tests for the upload and chat flows, a small vitest suite for the SSE parser and the answer renderer,
+    and a short screen recording of the app.
 
 ## Screenshots
 
