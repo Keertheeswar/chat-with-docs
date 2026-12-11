@@ -132,7 +132,7 @@ chat-with-docs/
 ├── tests/              69 tests: fakes for the model, embedder and vector store; API tests over the SSE stream
 ├── eval/               company_handbook.yaml (24 golden questions) · results/ (committed runs)
 ├── samples/corpus/     8 generated documents (scripts/make_sample_docs.py)
-├── docs/               DECISIONS.md · ENGINEERING_LOG.md · DIRECTIONS.md · overview.html · screenshots/
+├── docs/               DECISIONS.md · ENGINEERING_LOG.md · HOW_IT_WAS_BUILT.md · overview.html · screenshots/
 ├── Dockerfile · docker-compose.yml · .github/workflows/ci.yml
 ```
 
@@ -285,8 +285,7 @@ updated incrementally.
 
 <!-- TODO(Keertheeswar): this section must be in your own words. The draft below records what actually happened; edit it freely. -->
 
-I used Claude Code as a pair programmer for the whole build, in the same way as on my previous assessment,
-and the pattern that works for me is: *I* decide, *it* types, and the tests decide who was right.
+I used Claude Code as a pair programmer for the whole build, and the pattern that works for me is: *I* decide, *it* types, and the tests decide who was right.
 
 What I did myself: read the brief and turned it into a requirements table; picked the use case; ran the model
 comparison before writing code and chose `qwen2.5:7b` on the numbers; designed the data model (SQLite as
@@ -310,7 +309,8 @@ without checking (Nemotron 3 Ultra turned out to be cloud-only; the OpenAI SDK's
 Repeatability: everything that matters is a file in the repository (prompt, golden set, decision log,
 settings), the tests pin the behaviour, and the assistant's work is visible commit by commit.
 
-The directions I gave, in order, and what each one turned into are in [docs/DIRECTIONS.md](docs/DIRECTIONS.md).
+The system view, why it is shaped this way and the difficulties met on the way are in
+[docs/HOW_IT_WAS_BUILT.md](docs/HOW_IT_WAS_BUILT.md).
 A one-page HTML overview of the project, the architecture and the known limitations is at
 [docs/overview.html](docs/overview.html) (open it in a browser).
 
