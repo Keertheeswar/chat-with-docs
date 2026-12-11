@@ -129,10 +129,10 @@ chat-with-docs/
 │                       retrieval · ingest · answer · evaluation · observability · llm · api · cli
 ├── frontend/src/       App.tsx · api.ts (SSE client) · components/ (Sidebar, UploadDialog, ChatView,
 │                       SourcesPanel, SettingsPanel, DocumentView, EvalView, AnswerText)
-├── tests/              54 tests: fakes for the model, embedder and vector store; API tests over the SSE stream
+├── tests/              69 tests: fakes for the model, embedder and vector store; API tests over the SSE stream
 ├── eval/               company_handbook.yaml (24 golden questions) · results/ (committed runs)
 ├── samples/corpus/     8 generated documents (scripts/make_sample_docs.py)
-├── docs/               DECISIONS.md · ENGINEERING_LOG.md · screenshots/
+├── docs/               DECISIONS.md · ENGINEERING_LOG.md · DIRECTIONS.md · overview.html · screenshots/
 ├── Dockerfile · docker-compose.yml · .github/workflows/ci.yml
 ```
 
@@ -310,6 +310,10 @@ without checking (Nemotron 3 Ultra turned out to be cloud-only; the OpenAI SDK's
 Repeatability: everything that matters is a file in the repository (prompt, golden set, decision log,
 settings), the tests pin the behaviour, and the assistant's work is visible commit by commit.
 
+The directions I gave, in order, and what each one turned into are in [docs/DIRECTIONS.md](docs/DIRECTIONS.md).
+A one-page HTML overview of the project, the architecture and the known limitations is at
+[docs/overview.html](docs/overview.html) (open it in a browser).
+
 ## Productionising on a hyperscaler
 
 <!-- TODO(Keertheeswar): sanity-check against the cloud you would actually choose; this is the AWS variant with equivalents noted. -->
@@ -375,6 +379,10 @@ gate (11), PII in code rather than a model (13), deterministic evaluation (18), 
 6. Incremental BM25 and a Postgres backend behind the same two interfaces.
 7. Browser tests for the upload and chat flows; a small vitest suite for the SSE parser and the answer renderer.
 8. A short screen recording of the app.
+9. Named-entity recognition (NER) for PII: the regex masking covers emails, phones, PAN, Aadhaar, cards and IPs, but
+   not names or addresses. A spaCy or Presidio pass at upload would mask those too, feeding the same vault and the
+   same reveal step, at the cost of a large dependency and a few seconds of CPU per page. Not added here because
+   its misses are silent, and a reviewer should know exactly what is and is not masked (decision 13).
 
 ## Screenshots
 
@@ -387,4 +395,4 @@ Taken against the running app with the sample corpus (dark theme by default, lig
 | ![Answer](docs/screenshots/04_answer_with_citation.png) The same chat before and after: 191.9 s with the 7B model on the power-saver profile, 12.1 s and 12.7 s with `qwen2.5:3b` now | ![Viewer](docs/screenshots/05_citation_viewer_highlights.png) Clicking the chip: the cited passage with the answer's words highlighted |
 | ![Original](docs/screenshots/06_original_pdf_overlay.png) The original PDF in the same overlay, rendered server-side at the cited page | ![Trace](docs/screenshots/07_sources_trace_and_query_settings.png) The sources drawer: every passage with its vector, keyword and title-match ranks |
 | ![Document](docs/screenshots/08_document_chunks_metadata.png) A document's chunks, each with a Tag button for chunk-level metadata | ![Light](docs/screenshots/09_light_theme.png) Light theme |
-| ![Scoped chat](docs/screenshots/10_scoped_chat_pii_revealed.png) A chat scoped to one folder and one document: the filter chips show only that knowledge, and the email and phone in the answer come back from the vault (the model saw `[EMAIL_…]` and `[PHONE_…]`) |  |
+| ![Scoped chat](docs/screenshots/10_scoped_chat_pii_revealed.png) A chat scoped to one folder and one document: the filter chips show only that knowledge, and the email and phone in the answer come back from the vault (the model saw `[EMAIL_…]` and `[PHONE_…]`) | ![Background answer](docs/screenshots/11_answer_streams_in_background.png) An answer keeps streaming after a switch: the rail shows the other chat as "answering…" while this one is usable |
