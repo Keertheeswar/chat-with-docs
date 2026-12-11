@@ -1,0 +1,12 @@
+  21.3s ret=579ms gen=20745ms  How many days of paid leave do employees accrue pe  -> 'Employees accrue 1.5 days of paid leave per month, and the maximum bal'
+  15.3s ret=100ms gen=15194ms  What is the notice period after confirmation, and   -> 'The notice period during probation is 15 days [1]. The notice period a'
+  11.8s ret=66ms gen=11763ms  What is the hotel limit per night for a trip to Ch  -> 'The hotel limit per night for a trip to Chennai is INR 4,000 [1].'
+  12.5s ret=82ms gen=12362ms  Who approves a business trip that costs INR 40,000  -> 'The Finance Head approves trips costing above INR 25,000. [1]'
+  15.0s ret=91ms gen=14870ms  What is the list price and warranty of the MX-350?  -> 'The list price of the MX-350 is 18,900 INR [1]. The warranty period fo'
+  13.1s ret=84ms gen=12980ms  What volume discount applies to an order of 120 un  -> 'The volume discount for an order of 120 units is 5%. [1]'
+  24.7s ret=256ms gen=24451ms  Within how many hours must a lost laptop be report  -> 'A lost laptop must be reported within 4 hours [1].'
+  29.9s ret=144ms gen=29699ms  When does RouteIQ 2.0 launch and what budget was a  -> 'RouteIQ 2.0 launches on 15 January 2027 [1]. A budget of INR 2.4 crore'
+  17.5s ret=101ms gen=17382ms  On which dates will the basement parking be repain  -> 'The basement parking will be repainted from 3 to 5 February 2027 [1].'
+  14.1s ret=164ms gen=13939ms  What is the company's policy on bringing pets to t  -> 'I could not find this in the documents.'
+
+questions=10 avg=17.5s median=15.3s min=11.8s max=29.9s

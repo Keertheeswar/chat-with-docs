@@ -348,7 +348,7 @@ gate (11), PII in code rather than a model (13), deterministic evaluation (18), 
 - Questions that need arithmetic across passages (e.g. list price plus a percentage plan) depend on the model;
   the small local model gets some wrong.
 - Speed is the model, not the pipeline: retrieval takes 100–300 ms and the live pipeline shows it; the rest is the
-  CPU reading the prompt and writing the answer. On this laptop a question takes about 12 s end to end (golden-set average 16 s, median 15.6 s; retrieval 80 ms of that) on the performance power
+  CPU reading the prompt and writing the answer. On this laptop a question takes 12 s end to end when the machine is idle and a median of 15.3 s (average 17.5 s, 10 golden questions, engineering log 28) with a browser and an editor open next to it; retrieval is under 0.6 s of that. That is on the performance power
   profile with `qwen2.5:3b`. The same machine on the power-saver profile (CPU at ~740 MHz) took 100–190 s with the 7B
   model, which is what started the model comparison. Check `powerprofilesctl get` before judging the numbers; a GPU or
   a hosted key pasted into the UI answers in one or two seconds.

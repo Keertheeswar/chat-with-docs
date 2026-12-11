@@ -20,6 +20,7 @@ Repository: https://github.com/Keertheeswar/chat-with-docs
 | 13 | Live defect: "name from the resume" refused three times; slow generation | Fixed retrieval (title-match list, PDF word spacing); speed is memory-bound on this laptop (documented) | `docs/ENGINEERING_LOG.md` 18–20 |
 | 14 | Third UI round (2026-12-11): home screen with two 3D cards, Knowledge Hub full width, RAG Agents with a chat list, a knowledge-selection step before each chat and a sources drawer | DONE | commit `cef1325` |
 | 15 | Answers in ~10 s: root cause was the laptop's power-saver profile (CPU at 740 MHz); model comparison 7B / 3B / 1.5B on the golden set; `qwen2.5:3b` with a lean, citation-first prompt and Ollama pinned to physical cores is the default; 7B and 1.5B removed at the user's request | DONE; 67 tests; 7 eval reports | `docs/ENGINEERING_LOG.md` 25–27, decision 29 |
+| 16 | Before/after measured on the live server (2026-12-11): 191.9 s for one answer before, median 15.3 s / average 17.5 s over ten golden questions after, UI served from the build and checked in a headless browser | DONE | `docs/ENGINEERING_LOG.md` 28 |
 
 ## Open items for the user
 - `cd frontend && npm install` needs a reachable npm registry; the configured one (`ruby.intellectdesign.com`) does not resolve from here.
