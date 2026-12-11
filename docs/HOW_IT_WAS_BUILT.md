@@ -146,7 +146,7 @@ What the project looked like at the start and what it became, in the order it ha
 - **An outside review found eight things I had not.** A path check missing in the SPA fallback, headings indexed as
   chunks of their own, an upload that blocked the event loop, a missing lockfile that made the Docker and CI paths
   untrue, a scratch file committed, config drift, loose typing in the frontend, and the README's own-words sections
-  shipped with their markers. All eight fixed in one commit (engineering log 31). The lesson I keep: the things a
+  shipped with their markers. All eight fixed in one commit, `dd080e2` (engineering log 31). The lesson I keep: the things a
   reviewer finds are the things the author stopped seeing.
 - **Environment:** the corporate npm registry did not resolve, so `npm install` is left to a connected machine;
   pip's resolver hung on the OCR extra, so it is installed separately and stays optional.
