@@ -285,7 +285,10 @@ updated incrementally.
 
 <!-- TODO(Keertheeswar): this section must be in your own words. The draft below records what actually happened; edit it freely. -->
 
-I used Claude Code as a pair programmer for the whole build, and the pattern that works for me is: *I* decide, *it* types, and the tests decide who was right.
+This project was built with an AI tool, Claude Code. The approach and the strategy were mine: what to build, in
+what order, what to measure and what good looks like. I guided it through the whole journey step by step,
+reviewed what it produced, sent back what was not right and took every trade-off decision. The pattern that
+works for me is: *I* decide, *it* types, and the tests decide who was right.
 
 What I did myself: read the brief and turned it into a requirements table; picked the use case; ran the model
 comparison before writing code and chose `qwen2.5:7b` on the numbers; designed the data model (SQLite as

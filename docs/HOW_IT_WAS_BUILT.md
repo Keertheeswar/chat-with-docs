@@ -1,9 +1,14 @@
 # How this was built
 
-I built this with an AI pair programmer. I decided what to build, what to measure and what counts as done; it
-typed; the tests and the golden set decided who was right. This page is the short version: the system as it is,
-why it is shaped that way, and what went wrong on the way. The detail is in `docs/DECISIONS.md` and
-`docs/ENGINEERING_LOG.md`, each entry with its commit.
+This project was built with an AI tool, Claude Code, and I want to be clear about what that means. The approach
+and the strategy were mine: what to build, in what order, what to measure, what good looks like and what to
+leave out. I guided Claude through the whole journey, step by step, reviewing what it produced, sending it back
+when it was not right, and deciding every trade-off along the way. It wrote the code faster than I could; the
+shape of the system, the choices below and the corrections when things went wrong came from that guidance. The
+tests and the golden set settled every disagreement.
+
+This page is the short version: the system as it is, why it is shaped that way, and what went wrong on the way.
+The detail is in `docs/DECISIONS.md` and `docs/ENGINEERING_LOG.md`, each entry with its commit.
 
 ## How we worked
 
