@@ -132,7 +132,7 @@ chat-with-docs/
 ├── tests/              69 tests: fakes for the model, embedder and vector store; API tests over the SSE stream
 ├── eval/               company_handbook.yaml (24 golden questions) · results/ (committed runs)
 ├── samples/corpus/     8 generated documents (scripts/make_sample_docs.py)
-├── docs/               DECISIONS.md · ENGINEERING_LOG.md · HOW_IT_WAS_BUILT.md · overview.html · screenshots/
+├── docs/               DECISIONS.md · ENGINEERING_LOG.md · HOW_IT_WAS_BUILT.md · WALKTHROUGH.md · overview.html · screenshots/
 ├── Dockerfile · docker-compose.yml · .github/workflows/ci.yml
 ```
 
@@ -390,6 +390,8 @@ gate (11), PII in code rather than a model (13), deterministic evaluation (18), 
 ## Screenshots
 
 Taken against the running app with the sample corpus (dark theme by default, light theme one click away).
+A guided tour with a screenshot for every feature, in the order a user meets them, is in
+[docs/WALKTHROUGH.md](docs/WALKTHROUGH.md).
 
 | | |
 |---|---|

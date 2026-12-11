@@ -126,7 +126,7 @@ export function UploadDialog({ health, folders, initialFolderId, initialFiles, o
         <div className="grid2">
           <label className="toggle">
             <input type="checkbox" checked={maskPii} onChange={(e) => setMaskPii(e.target.checked)} />
-            <span>Mask personal data before indexing<div className="why">Emails, phones, PAN, Aadhaar, card numbers and IPs become [EMAIL], [PHONE]… before embedding. The model never sees them.</div></span>
+            <span>Mask personal data before indexing<div className="why">Emails, phones, PAN, Aadhaar, card numbers and IPs become placeholders such as [EMAIL_3fa2c1] before embedding; the originals go to a vault and come back in answers. The model never sees them.</div></span>
           </label>
           <label className="toggle">
             <input type="checkbox" checked={ocr} onChange={(e) => setOcr(e.target.checked)} disabled={health ? !health.ocr_available : false} />
